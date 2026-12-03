@@ -1,48 +1,125 @@
 #pragma once
 
+#include "sensor_queue.h"
+
+struct SensorLabel {
+  const char* name;
+  const char* unit;
+};
+
+inline SensorLabel labelFor(SensorKind sensor) {
+  switch (sensor) {
+    case SensorKind::Tds: return {"tds", "ppm"};
+    case SensorKind::Temperature: return {"temperature", "°C"};
+    case SensorKind::WaterLevel: return {"water_level", ""};
+    case SensorKind::Weight: return {"hx711", "g"};
+  }
+  return {"", ""};
+}
+
 #if __has_include("gateway_wifi.h")
+#include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <cmath>
 #include <ctime>
+#include <cstring>
 #include "gateway_wifi.h"
 #include "render_ca.h"
 
 constexpr char sensorEndpoint[] = "https://kaew-cloud.onrender.com/api/sensors";
+constexpr size_t sensorBatchLimit = 64;
 constexpr unsigned long uploadRetryMs = 5000;
 unsigned long lastUploadFailureMs = 0;
 bool uploadFailed = false;
 WiFiClientSecure sensorClient;
 HTTPClient sensorRequest;
 
-inline void publishSensor(float value, const char* unit, const char* sensor) {
-  if (WiFi.status() != WL_CONNECTED || std::time(nullptr) < 1700000000 ||
-      !std::isfinite(value) || (uploadFailed && millis() - lastUploadFailureMs < uploadRetryMs)) {
-    return;
-  }
+inline bool sensorUploadReady() {
+  return WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000 &&
+         (!uploadFailed || millis() - lastUploadFailureMs >= uploadRetryMs);
+}
 
-  char payload[96];
-  snprintf(payload, sizeof(payload),
-           "{\"value\":%.2f,\"unit\":\"%s\",\"sensor\":\"%s\"}", value, unit, sensor);
+inline void formatReadingId(uint64_t sequence, char (&id)[34]) {
+  snprintf(id, sizeof(id), "%012llx-%llu",
+           static_cast<unsigned long long>(ESP.getEfuseMac()),
+           static_cast<unsigned long long>(sequence));
+}
+
+inline bool encodeSensorBatch(const SensorReading* batch, size_t count, String& payload) {
+  JsonDocument request;
+  JsonArray readings = request["readings"].to<JsonArray>();
+  for (size_t i = 0; i < count; ++i) {
+    const SensorReading& reading = batch[i];
+    const auto label = labelFor(reading.sensor);
+    char id[34];
+    formatReadingId(reading.sequence, id);
+
+    JsonObject item = readings.add<JsonObject>();
+    item["id"] = id;
+    item["sensor"] = label.name;
+    item["unit"] = label.unit;
+    item["value"] = reading.value;
+    item["measuredAt"] = nullptr;
+    if (reading.capturedAt != 0) {
+      const auto capturedAt = static_cast<std::time_t>(reading.capturedAt);
+      std::tm utc{};
+      char timestamp[21];
+      if (gmtime_r(&capturedAt, &utc) &&
+          std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc)) {
+        item["measuredAt"] = timestamp;
+      }
+    }
+  }
+  const size_t length = measureJson(request);
+  return !request.overflowed() && payload.reserve(length) &&
+         serializeJson(request, payload) == length;
+}
+
+inline bool confirmsSensorBatch(const String& response, const SensorReading* batch, size_t count) {
+  JsonDocument reply;
+  if (deserializeJson(reply, response)) return false;
+  const auto accepted = reply["acceptedIds"].as<JsonArrayConst>();
+  if (accepted.size() != count) return false;
+  for (size_t i = 0; i < count; ++i) {
+    char expected[34];
+    formatReadingId(batch[i].sequence, expected);
+    const auto id = accepted[i].as<JsonString>();
+    if (id.isNull() || id.size() != strlen(expected) || strcmp(id.c_str(), expected) != 0) return false;
+  }
+  return true;
+}
+
+inline bool publishSensorBatch(const SensorReading* batch, size_t count) {
+  if (!sensorUploadReady() || count == 0 || count > sensorBatchLimit) return false;
+  String payload;
+  if (!encodeSensorBatch(batch, count, payload)) {
+    Serial.println("Could not encode sensor batch");
+    uploadFailed = true;
+    lastUploadFailureMs = millis();
+    return false;
+  }
 
   if (!sensorRequest.begin(sensorClient, sensorEndpoint)) {
     Serial.println("Could not initialize sensor HTTPS request");
     uploadFailed = true;
     lastUploadFailureMs = millis();
-    return;
+    return false;
   }
   sensorRequest.addHeader("Content-Type", "application/json");
   const int status = sensorRequest.POST(payload);
+  bool confirmed = false;
   if (status > 0) {
-    sensorRequest.getString();  // Drain the response so the TLS connection can be reused.
+    const String response = sensorRequest.getString();  // Drain the response before reusing TLS.
+    confirmed = status == 201 && confirmsSensorBatch(response, batch, count);
   }
   sensorRequest.end();
-  uploadFailed = status != 201;
+  uploadFailed = !confirmed;
   if (uploadFailed) {
     lastUploadFailureMs = millis();
-    Serial.printf("Sensor upload failed (%d)\n", status);
+    Serial.printf("Sensor batch not confirmed (HTTP %d)\n", status);
   }
+  return confirmed;
 }
 
 inline void beginSensorPublisher() {

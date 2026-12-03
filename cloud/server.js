@@ -10,7 +10,15 @@ const port = Number(process.env.PORT || 3000);
 let latest = null;
 const history = [];
 const latestBySensor = Object.create(null);
-const dashboardSensors = new Set(["HX711", "TDS", "Temperature", "Water Level"]);
+const acceptedSensorReadings = new Map();
+const sensorBatchLimit = 64;
+const sensorHistoryLimit = 10000;
+const sensorTypes = new Map([
+  ['tds', { label: 'TDS', unit: 'ppm' }],
+  ['temperature', { label: 'Temperature', unit: '°C' }],
+  ['water_level', { label: 'Water Level', unit: '' }],
+  ['hx711', { label: 'HX711', unit: 'g' }],
+]);
 const streams = new Set();
 const voiceHistory = [];
 const ttsQueue = [];
@@ -81,6 +89,66 @@ async function readBody(req, maxBytes) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, length);
+}
+
+function validMeasuredAt(value) {
+  if (value === null) return true;
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) return false;
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) &&
+    new Date(milliseconds).toISOString() === (value.length === 20 ? value.replace('Z', '.000Z') : value);
+}
+
+async function receiveSensorBatch(req, res) {
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, 16 * 1024)).toString('utf8'));
+  } catch (error) {
+    return error instanceof RangeError
+      ? send(res, 413, { error: 'คำขอยาวเกินไป' })
+      : send(res, 400, { error: 'JSON ไม่ถูกต้อง' });
+  }
+  const readings = body?.readings;
+  if (!Array.isArray(readings) || readings.length === 0 || readings.length > sensorBatchLimit) {
+    return send(res, 400, { error: `readings ต้องมี 1 ถึง ${sensorBatchLimit} รายการ` });
+  }
+
+  const timestamp = new Date().toISOString();
+  const pending = new Map();
+  const acceptedIds = [];
+  for (const reading of readings) {
+    const { id, sensor, value, unit, measuredAt } = reading ?? {};
+    const type = sensorTypes.get(sensor);
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) ||
+        !type || unit !== type.unit || !Number.isFinite(value) || !validMeasuredAt(measuredAt)) {
+      return send(res, 400, { error: 'ข้อมูลใน readings ไม่ถูกต้อง' });
+    }
+    const signature = JSON.stringify([sensor, value, measuredAt]);
+    const previous = acceptedSensorReadings.get(id) ?? pending.get(id)?.signature;
+    if (previous !== undefined && previous !== signature) {
+      return send(res, 409, { error: 'id นี้ถูกใช้กับข้อมูลเซนเซอร์อื่นแล้ว' });
+    }
+    if (previous === undefined) {
+      pending.set(id, { signature, item: { id, sensor: type.label, value, unit, measuredAt, timestamp } });
+    }
+    acceptedIds.push(id);
+  }
+
+  // Validate the entire request before changing history or confirming any IDs.
+  for (const [id, { signature, item }] of pending) {
+    acceptedSensorReadings.set(id, signature);
+    latest = item;
+    latestBySensor[item.sensor] = item;
+    history.push(item);
+  }
+  if (pending.size) {
+    if (history.length > sensorHistoryLimit) history.splice(0, history.length - sensorHistoryLimit);
+    const event = sensorEvent();
+    for (const stream of streams) {
+      if (!stream.write(event)) stream.destroy();
+    }
+  }
+  return send(res, 201, { acceptedIds });
 }
 
 async function transcribeTyphoon(wav) {
@@ -234,23 +302,7 @@ http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ history: voiceHistory }));
   }
   if (url.pathname === '/api/sensors' && req.method === 'GET') return send(res, 200, { latest, latestBySensor, history });
-  if (url.pathname === '/api/sensors' && req.method === 'POST') {
-    let raw = '';
-    for await (const chunk of req) raw += chunk;
-    try {
-      const data = JSON.parse(raw);
-      const value = Number(data.value ?? data.hx711_raw);
-      if (!Number.isFinite(value)) return send(res, 400, { error: 'ส่ง value เป็นตัวเลข' });
-      latest = { value, unit: String(data.unit || 'raw'), sensor: String(data.sensor || 'HX711'), timestamp: new Date().toISOString() };
-      if (dashboardSensors.has(latest.sensor)) latestBySensor[latest.sensor] = latest;
-      history.push(latest); if (history.length > 100) history.shift();
-      const event = sensorEvent();
-      for (const stream of streams) {
-        if (!stream.write(event)) stream.destroy();
-      }
-      return send(res, 201, latest);
-    } catch { return send(res, 400, { error: 'JSON ไม่ถูกต้อง' }); }
-  }
+  if (url.pathname === '/api/sensors' && req.method === 'POST') return receiveSensorBatch(req, res);
   const path = url.pathname === '/' || url.pathname === '/voice' || url.pathname === '/tts' ? '/index.html' : url.pathname;
   if (path.includes('..')) return send(res, 400, { error: 'Bad path' });
   try {

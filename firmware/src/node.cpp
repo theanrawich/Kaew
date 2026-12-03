@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <DallasTemperature.h>
 #include <OneWire.h>
-#include "sensor_publisher.h"
+#include "sensor_uart.h"
 
 namespace
 {
@@ -71,6 +71,7 @@ namespace
 void setup()
 {
   Serial.begin(115200);
+  Serial1.begin(sensorUartBaud, SERIAL_8N1, -1, sensorNodeTxPin);
   temperature.begin();
   analogReadResolution(12);
 
@@ -84,11 +85,7 @@ void setup()
     pinMode(LEVEL_PIN, INPUT);
   }
 
-#if __has_include("gateway_wifi.h")
-  beginSensorPublisher();
-#else
-  Serial.println("Cloud upload disabled: configure include/gateway_wifi.h");
-#endif
+  Serial.printf("Sensor UART TX on GPIO %d\n", sensorNodeTxPin);
 }
 
 void loop()
@@ -128,14 +125,12 @@ void loop()
   Serial.printf("temp_c=%s tds_v=%.2f tds_ppm=%s water_level=%s\n",
                 tempText, tdsVoltage, tdsText, waterLevel);
 
-#if __has_include("gateway_wifi.h")
-  if (tdsPpm >= 0.0f)
-    publishSensor(tdsPpm, "ppm", "TDS");
+  if (validSensorValue(SensorKind::Tds, tdsPpm))
+    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Tds), tdsPpm);
   if (validTemperature)
-    publishSensor(tempC, "°C", "Temperature");
+    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Temperature), tempC);
   if (LEVEL_PIN >= 0)
-    publishSensor(wet ? 1 : 0, "", "Water Level");
-#endif
+    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), wet ? 1.0 : 0.0);
 
   const uint32_t elapsed = millis() - started;
   if (elapsed < 1000)

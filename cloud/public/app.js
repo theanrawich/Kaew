@@ -110,6 +110,8 @@ function identifySensor(reading) {
 
 function updateSensorCard(key, reading) {
   const card = sensorCards[key];
+  const measuredTime = reading.measuredAt ? `วัดเมื่อ ${formatTime(reading.measuredAt)}` : 'ไม่ทราบเวลาที่วัด';
+  $(card.time).textContent = measuredTime;
   if (key === 'water') {
     const value = reading.value;
     const hasWater = value === true || value === 1 || /^(1|true|yes|มีน้ำ|น้ำมี|wet|water)$/i.test(String(value).trim());
@@ -120,13 +122,11 @@ function updateSensorCard(key, reading) {
     display.classList.toggle('no-water', noWater);
     display.classList.toggle('unknown', !hasWater && !noWater);
     $(card.name).textContent = reading.sensor || 'Water Level';
-    $(card.time).textContent = formatTime(reading.timestamp);
     return;
   }
   const unit = reading.unit || card.unit;
   showWeight(card.value, Number(reading.value).toLocaleString(), unit);
   $(card.name).textContent = reading.sensor || key.toUpperCase();
-  $(card.time).textContent = formatTime(reading.timestamp);
 }
 
 function render({ latest, latestBySensor = {}, count }) {

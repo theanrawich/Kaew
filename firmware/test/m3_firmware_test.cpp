@@ -1,0 +1,205 @@
+#include "sensor_queue.h"
+#include "sensor_uart.h"
+
+#include <cassert>
+#include <cstring>
+#include <vector>
+
+class TestFlash : public SensorQueueStorage {
+public:
+  explicit TestFlash(size_t sectors) : bytes(sectors * sectorSize, 0xff) {}
+
+  size_t size() const override { return bytes.size(); }
+
+  bool read(size_t offset, void* data, size_t length) override {
+    assert(offset + length <= size());
+    std::memcpy(data, bytes.data() + offset, length);
+    return true;
+  }
+
+  bool write(size_t offset, const void* data, size_t length) override {
+    assert(offset + length <= size());
+    const auto* input = static_cast<const uint8_t*>(data);
+    const size_t limit = interruptWrite ? length / 2 : length;
+    for (size_t i = 0; i < limit; ++i) {
+      assert((bytes[offset + i] & input[i]) == input[i]);
+      bytes[offset + i] = input[i];
+    }
+    const bool complete = !interruptWrite;
+    interruptWrite = false;
+    return complete;
+  }
+
+  bool eraseSector(size_t offset) override {
+    assert(offset % sectorSize == 0 && offset + sectorSize <= size());
+    std::memset(bytes.data() + offset, 0xff, sectorSize);
+    return true;
+  }
+
+  bool interruptWrite = false;
+
+private:
+  std::vector<uint8_t> bytes;
+};
+
+void replaysOnlyUnacknowledgedReadingsAfterRestart() {
+  TestFlash flash(2);
+  SensorQueue queue(flash);
+  assert(queue.begin());
+  assert(queue.append(SensorKind::Tds, 410, 1800000000) == QueueAppend::Stored);
+  assert(queue.append(SensorKind::Weight, 25, 1800000001) == QueueAppend::Stored);
+  SensorReading reading{};
+  assert(queue.peek(reading) && reading.value == 410);
+  assert(queue.acknowledge(reading.sequence));
+
+  SensorQueue recovered(flash);
+  assert(recovered.begin());
+  assert(recovered.peek(reading) && reading.sensor == SensorKind::Weight);
+  assert(reading.value == 25 && reading.capturedAt == 1800000001);
+  assert(recovered.acknowledge(reading.sequence));
+  assert(!recovered.peek(reading));
+}
+
+void retainsLatestReadingsWhenFullAcrossFlashWrapAndRestart() {
+  TestFlash flash(2);
+  SensorQueue queue(flash);
+  assert(queue.begin());
+  for (int value = 1; value <= 128; ++value) {
+    assert(queue.append(SensorKind::Weight, value, 0) == QueueAppend::Stored);
+  }
+  SensorReading inFlight{};
+  assert(queue.peek(inFlight) && inFlight.value == 1);
+  for (int value = 129; value <= 300; ++value) {
+    assert(queue.append(SensorKind::Weight, value, 0) == QueueAppend::DroppedOldest);
+  }
+  assert(queue.acknowledge(inFlight.sequence));
+
+  SensorQueue recovered(flash);
+  assert(recovered.begin());
+  for (int value = 173; value <= 300; ++value) {
+    SensorReading reading{};
+    assert(recovered.peek(reading) && reading.value == value);
+    assert(recovered.acknowledge(reading.sequence));
+  }
+  SensorReading reading{};
+  assert(!recovered.peek(reading));
+}
+
+void skipsTornRecordAndKeepsEarlierReadings() {
+  TestFlash flash(2);
+  SensorQueue queue(flash);
+  assert(queue.begin());
+  assert(queue.append(SensorKind::WaterLevel, 1, 0) == QueueAppend::Stored);
+  flash.interruptWrite = true;
+  assert(queue.append(SensorKind::Tds, 999, 0) == QueueAppend::Failed);
+
+  SensorQueue recovered(flash);
+  assert(recovered.begin());
+  assert(recovered.append(SensorKind::Temperature, 27, 0) == QueueAppend::Stored);
+  SensorReading batch[2]{};
+  assert(recovered.peekBatch(batch, 2) == 2);
+  assert(batch[0].value == 1 && batch[1].value == 27);
+  assert(recovered.acknowledge(batch[0].sequence));
+  assert(recovered.acknowledge(batch[1].sequence));
+  SensorReading reading{};
+  assert(!recovered.peek(reading));
+}
+
+void failedAppendCannotExpireAnExistingReading() {
+  TestFlash flash(2);
+  SensorQueue queue(flash);
+  assert(queue.begin());
+  for (int value = 1; value <= 128; ++value) {
+    assert(queue.append(SensorKind::Weight, value, 0) == QueueAppend::Stored);
+  }
+  flash.interruptWrite = true;
+  assert(queue.append(SensorKind::Weight, 129, 0) == QueueAppend::Failed);
+  // The next attempt erases the same boundary slot, so interrupt the second
+  // write within the sector after one new record has been committed.
+  assert(queue.append(SensorKind::Weight, 129, 0) == QueueAppend::DroppedOldest);
+  flash.interruptWrite = true;
+  assert(queue.append(SensorKind::Weight, 130, 0) == QueueAppend::Failed);
+  flash.interruptWrite = true;
+  assert(queue.append(SensorKind::Weight, 131, 0) == QueueAppend::Failed);
+  SensorReading reading{};
+  assert(queue.peek(reading) && reading.value == 2);
+}
+
+void resumesAConfirmedBatchIfRestartInterruptsFlashAcknowledgements() {
+  TestFlash flash(2);
+  SensorQueue queue(flash);
+  assert(queue.begin());
+  assert(queue.append(SensorKind::Tds, 410, 0) == QueueAppend::Stored);
+  assert(queue.append(SensorKind::Temperature, 26, 0) == QueueAppend::Stored);
+  SensorReading sent[2]{};
+  assert(queue.peekBatch(sent, 2) == 2);
+  assert(queue.append(SensorKind::Weight, 25, 0) == QueueAppend::Stored);
+  assert(queue.acknowledge(sent[0].sequence));
+
+  SensorQueue recovered(flash);
+  assert(recovered.begin());
+  SensorReading pending[2]{};
+  assert(recovered.peekBatch(pending, 2) == 2);
+  assert(pending[0].sequence == sent[1].sequence);
+  assert(pending[1].sensor == SensorKind::Weight && pending[1].value == 25);
+}
+
+void recoversTenMinutesOfReadingsBeforeReplay() {
+  TestFlash flash(64);
+  SensorQueue queue(flash);
+  assert(queue.begin());
+  for (int second = 0; second < 600; ++second) {
+    assert(queue.append(SensorKind::Tds, 420, 0) == QueueAppend::Stored);
+    assert(queue.append(SensorKind::Temperature, 26, 0) == QueueAppend::Stored);
+    assert(queue.append(SensorKind::WaterLevel, 1, 0) == QueueAppend::Stored);
+    assert(queue.append(SensorKind::Weight, second, 0) == QueueAppend::Stored);
+    assert(queue.append(SensorKind::Weight, second, 0) == QueueAppend::Stored);
+  }
+  SensorQueue recovered(flash);
+  assert(recovered.begin());
+  SensorReading batch[64]{};
+  SensorReading reading{};
+  uint64_t sequence = 1;
+  for (size_t count; (count = recovered.peekBatch(batch, 64)) != 0;) {
+    // Taking a snapshot alone must not remove data if the POST or its reply is lost.
+    assert(recovered.peek(reading) && reading.sequence == sequence);
+    for (size_t i = 0; i < count; ++i) {
+      assert(batch[i].sequence == sequence++);
+      assert(recovered.acknowledge(batch[i].sequence));
+    }
+  }
+  assert(sequence == 3001);
+  assert(!recovered.peek(reading));
+}
+
+void parsesCompleteUartFramesAndResynchronizes() {
+  SensorUartReader parser;
+  SensorKind kind{};
+  float value = 0;
+  for (char byte : "boot noise\nK1,T,420.125") {
+    if (byte != '\0') assert(!parser.push(byte, kind, value));
+  }
+  assert(parser.push('\n', kind, value));
+  assert(kind == SensorKind::Tds && value == 420.125f);
+  for (int i = 0; i < 120; ++i) assert(!parser.push('x', kind, value));
+  assert(!parser.push('\n', kind, value));
+  for (char byte : "K1,L,2") {
+    if (byte != '\0') assert(!parser.push(byte, kind, value));
+  }
+  assert(!parser.push('\n', kind, value));
+  for (char byte : "K1,L,1\r") {
+    if (byte != '\0') assert(!parser.push(byte, kind, value));
+  }
+  assert(parser.push('\n', kind, value));
+  assert(kind == SensorKind::WaterLevel && value == 1);
+}
+
+int main() {
+  replaysOnlyUnacknowledgedReadingsAfterRestart();
+  retainsLatestReadingsWhenFullAcrossFlashWrapAndRestart();
+  skipsTornRecordAndKeepsEarlierReadings();
+  failedAppendCannotExpireAnExistingReading();
+  resumesAConfirmedBatchIfRestartInterruptsFlashAcknowledgements();
+  recoversTenMinutesOfReadingsBeforeReplay();
+  parsesCompleteUartFramesAndResynchronizes();
+}
