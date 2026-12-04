@@ -141,6 +141,6 @@ inline void beginSensorPublisher() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(wifiSsid, wifiPassword);
-  configTime(0, 0, "time.google.com", "pool.ntp.org");
+  configTime(7 * 60 * 60, 0, "time.google.com", "pool.ntp.org");
 }
 #endif
