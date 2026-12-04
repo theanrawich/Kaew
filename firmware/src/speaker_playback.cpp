@@ -8,9 +8,11 @@
 #include <WiFiClientSecure.h>
 #include <driver/i2s.h>
 #include <esp_heap_caps.h>
+#include <atomic>
 #include <ctime>
 #include <memory>
 
+#include "alarm_tone.h"
 #include "gateway_wifi.h"
 #include "render_ca.h"
 #include "speaker_wav.h"
@@ -155,22 +157,42 @@ bool pollSpeaker(String& pendingAck) {
   return false;
 }
 
+std::atomic<bool> alarmOn{false};
+
+// One DMA block (~16 ms) per call, so a stop request takes effect within a few blocks.
+void playAlarmBlock(uint32_t& frameIndex) {
+  uint16_t stereo[dmaFrames * 2];
+  fillAlarmFrames(stereo, dmaFrames, frameIndex);
+  size_t written = 0;
+  i2s_write(speakerPort, stereo, sizeof(stereo), &written, pdMS_TO_TICKS(500));
+}
+
 void runSpeaker(void*) {
   String pendingAck;
+  uint32_t nextPollAt = 0;
+  uint32_t alarmFrame = 0;
   for (;;) {
-    if (WiFi.status() != WL_CONNECTED || std::time(nullptr) < 1700000000) {
-      delay(1000);
+    if (alarmOn.load()) {
+      playAlarmBlock(alarmFrame);
+      continue;
+    }
+    alarmFrame = 0;
+    if (static_cast<int32_t>(millis() - nextPollAt) < 0 || WiFi.status() != WL_CONNECTED ||
+        std::time(nullptr) < 1700000000) {
+      delay(20);
       continue;
     }
     if (!pollSpeaker(pendingAck)) {
-      delay(10000);
+      nextPollAt = millis() + 10000;
     } else if (pendingAck.length() == 0) {
-      delay(3000);
+      nextPollAt = millis() + 3000;
     }
   }
 }
 
 }  // namespace
+
+void setSpeakerAlarm(bool on) { alarmOn.store(on); }
 
 bool startSpeakerPlayback() {
   if (!deviceToken[0] || !psramFound() || !beginSpeaker()) return false;
@@ -180,5 +202,11 @@ bool startSpeakerPlayback() {
   i2s_driver_uninstall(speakerPort);
   return false;
 }
+
+#else
+
+#include "speaker_playback.h"
+
+void setSpeakerAlarm(bool) {}
 
 #endif
