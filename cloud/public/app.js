@@ -216,6 +216,26 @@ historyForm.addEventListener('submit', (event) => {
 });
 historyMore.addEventListener('click', () => void loadSensorHistory(historyCursor));
 
+const managementDialog = $('data-management-dialog');
+$('open-data-management').addEventListener('click', () => { $('management-status').textContent = ''; $('management-token').value = ''; managementDialog.showModal(); });
+for (const id of ['close-data-management', 'cancel-data-management']) $(id).addEventListener('click', () => managementDialog.close());
+$('data-management-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('confirm-data-management');
+  const status = $('management-status');
+  button.disabled = true;
+  status.textContent = 'กำลังล้างข้อมูล…';
+  try {
+    const response = await fetch('/api/sensors/clear', { method: 'POST', headers: { Authorization: 'Bearer ' + $('management-token').value } });
+    if (!response.ok) throw new Error(response.status === 401 ? 'Token ไม่ถูกต้อง' : 'ล้างข้อมูลไม่สำเร็จ');
+    historyRows.replaceChildren();
+    historyStatus.textContent = 'ล้างข้อมูล Sensor แล้ว';
+    status.textContent = 'ล้างข้อมูล Sensor เรียบร้อยแล้ว';
+    $('management-token').value = '';
+  } catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+
 function openSensorHistory() {
   if (historyOpened) return;
   historyOpened = true;
@@ -226,9 +246,9 @@ function openSensorHistory() {
 }
 
 function navigate(view) {
-  const current = ['dashboard', 'sensor', 'voice', 'tts'].includes(view) ? view : 'dashboard';
-  for (const page of ['dashboard', 'sensor', 'voice', 'tts']) $(`${page}-view`).classList.toggle('hidden', current !== page);
-  $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current[0].toUpperCase() + current.slice(1);
+  const current = ['dashboard', 'sensor', 'voice', 'tts', 'management'].includes(view) ? view : 'dashboard';
+  for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management']) $(`${page}-view`).classList.toggle('hidden', current !== page);
+  $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current === 'management' ? 'Data Management' : current[0].toUpperCase() + current.slice(1);
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === current));
   syncVoicePolling(current === 'voice');
   if (current === 'sensor') openSensorHistory();
