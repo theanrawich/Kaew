@@ -2,26 +2,101 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { createServer as httpServer } from 'node:http';
+import { readFile, readdir } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
 import test from 'node:test';
 
-test('sensor API validates whole batches and confirms replays without duplicating history', async (t) => {
-  const listener = createServer().listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve) => listener.close(resolve));
-  const server = spawn(process.execPath, ['cloud/server.js'], {
-    env: { ...process.env, PORT: String(port) },
-  });
-  t.after(() => server.kill());
-  await Promise.race([
-    once(server.stdout, 'data'),
-    once(server, 'exit').then(([code]) => { throw new Error(`Server exited with ${code}`); }),
-  ]);
+test('sensor API persists authenticated batches, validates replays and reloads history after restart', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec('create role anon; create role authenticated; create role service_role;');
+  const migrations = new URL('../supabase/migrations/', import.meta.url);
+  for (const file of (await readdir(migrations)).filter((file) => file.endsWith('.sql')).sort()) {
+    await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+  }
+  const allowed = await db.query(
+    "select has_function_privilege('anon', 'public.kaew_store_sensor_batch(jsonb,timestamptz)', 'execute') as anon, " +
+    "has_function_privilege('service_role', 'public.kaew_store_sensor_batch(jsonb,timestamptz)', 'execute') as service",
+  );
+  assert.deepEqual(allowed.rows[0], { anon: false, service: true });
 
-  const endpoint = `http://127.0.0.1:${port}/api/sensors`;
+  let databaseOffline = false;
+  let dropNextWriteResponse = false;
+  let releaseWrite;
+  const rpc = httpServer(async (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (databaseOffline) { res.writeHead(503); res.end('{}'); return; }
+    try {
+      assert.equal(req.headers.apikey, 'test-supabase-key');
+      const input = JSON.parse(await new Response(req).text());
+      const name = req.url.split('/').at(-1);
+      const methods = {
+        kaew_store_sensor_batch: [input.batch, input.render_received_at],
+        kaew_sensor_snapshot: [input.include_history],
+        kaew_sensor_history: [input.sensor_filter, input.from_time, input.to_time, input.before_time, input.before_ordinal, input.page_size],
+      };
+      assert.ok(Object.hasOwn(methods, name));
+      if (name === 'kaew_store_sensor_batch' && releaseWrite) await releaseWrite;
+      const args = methods[name];
+      const parameters = args.map((_, index) => '$' + (index + 1)).join(', ');
+      const { rows } = await db.transaction(async (transaction) => {
+        await transaction.exec("set local role service_role; set local timezone = 'Asia/Bangkok';");
+        return transaction.query('select public.' + name + '(' + parameters + ') as payload', args);
+      });
+      if (dropNextWriteResponse && name === 'kaew_store_sensor_batch') {
+        dropNextWriteResponse = false;
+        res.destroy();
+        return;
+      }
+      res.end(JSON.stringify(rows[0].payload));
+    } catch (error) {
+      res.writeHead(error.code === '23505' ? 409 : 500);
+      res.end(JSON.stringify({ code: error.code, message: error.message }));
+    }
+  }).listen(0, '127.0.0.1');
+  await once(rpc, 'listening');
+  t.after(async () => {
+    rpc.closeAllConnections();
+    await new Promise((resolve) => rpc.close(resolve));
+  });
+
+  let server;
+  let endpoint;
+  const start = async () => {
+    const listener = createServer().listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    const { port } = listener.address();
+    await new Promise((resolve) => listener.close(resolve));
+    server = spawn(process.execPath, ['cloud/server.js'], {
+      env: {
+        ...process.env,
+        PORT: String(port),
+        KAEW_DEVICE_TOKEN: 'test-gateway-token',
+        SUPABASE_URL: 'http://127.0.0.1:' + rpc.address().port,
+        SUPABASE_SECRET_KEY: 'test-supabase-key',
+      },
+    });
+    const stderr = [];
+    server.stderr.on('data', (chunk) => stderr.push(chunk));
+    await Promise.race([
+      once(server.stdout, 'data'),
+      once(server, 'exit').then(([code]) => { throw new Error('Server exited with ' + code + ': ' + stderr.join('')); }),
+    ]);
+    endpoint = 'http://127.0.0.1:' + port + '/api/sensors';
+  };
+  const stop = async () => {
+    if (server.exitCode !== null || server.signalCode !== null) return;
+    const exited = once(server, 'exit');
+    server.kill();
+    await exited;
+  };
+  await start();
+  t.after(stop);
+
   const post = (body) => fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-gateway-token' },
     body: JSON.stringify(body),
   });
   const snapshot = async () => (await fetch(endpoint)).json();
@@ -33,6 +108,11 @@ test('sensor API validates whole batches and confirms replays without duplicatin
     { id: 'gw1-104', sensor: 'hx711', value: 482.5, unit: 'g', measuredAt },
     { id: 'gw1-105', sensor: 'tds', value: 322, unit: 'ppm', measuredAt },
   ];
+
+  for (const headers of [{}, { Authorization: 'Bearer wrong-token' }]) {
+    const denied = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ readings }) });
+    assert.equal(denied.status, 401);
+  }
 
   assert.equal((await post({ value: 42, sensor: 'TDS' })).status, 400);
   assert.equal((await post({ readings: [readings[0], { ...readings[1], value: 'bad' }] })).status, 400);
@@ -55,15 +135,72 @@ test('sensor API validates whole batches and confirms replays without duplicatin
   assert.equal(firstHistory.history[0].measuredAt, measuredAt);
   assert.notEqual(firstHistory.history[0].timestamp, measuredAt);
 
-  const backlog = Array.from({ length: 3000 }, (_, index) => ({
-    ...readings[0], id: `gw1-${index + 106}`, value: index, measuredAt: null,
+  const backlog = Array.from({ length: 65 }, (_, index) => ({
+    ...readings[0], id: 'gw1-' + (index + 106), value: index, measuredAt: null,
   }));
-  assert.equal((await post({ readings: backlog.slice(0, 65) })).status, 400);
-  for (let offset = 0; offset < backlog.length; offset += 64) {
-    const batch = backlog.slice(offset, offset + 64);
-    const received = await post({ readings: batch });
-    assert.equal(received.status, 201);
-    assert.deepEqual((await received.json()).acceptedIds, batch.map(({ id }) => id));
+  assert.equal((await post({ readings: backlog })).status, 400);
+  let resumeWrite;
+  releaseWrite = new Promise((resolve) => { resumeWrite = resolve; });
+  let requestFinished = false;
+  const waiting = post({ readings: backlog.slice(0, 64) }).then((result) => {
+    requestFinished = true;
+    return result;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(requestFinished, false);
+  resumeWrite();
+  releaseWrite = undefined;
+  assert.deepEqual((await (await waiting).json()).acceptedIds, backlog.slice(0, 64).map(({ id }) => id));
+
+  databaseOffline = true;
+  const failure = await post({ readings: [backlog.at(-1)] });
+  assert.equal(failure.status, 503);
+  assert.equal((await failure.json()).acceptedIds, undefined);
+  databaseOffline = false;
+  assert.equal((await post({ readings: [backlog.at(-1)] })).status, 201);
+
+  await stop();
+  await start();
+  assert.equal((await snapshot()).history.length, readings.length + backlog.length);
+  assert.equal((await post({ readings })).status, 201);
+  assert.equal((await snapshot()).history.length, readings.length + backlog.length);
+  assert.equal((await post({ readings: [{ ...readings[0], value: 1 }] })).status, 409);
+
+  const params = new URLSearchParams({
+    sensor: 'tds', from: '2026-12-03T15:59:59Z', to: '2026-12-03T16:00:01Z', limit: '1',
+  });
+  const page = await (await fetch(endpoint + '/history?' + params)).json();
+  assert.deepEqual(page.readings.map(({ id }) => id), ['gw1-105']);
+  assert.ok(page.nextCursor);
+  params.set('cursor', page.nextCursor);
+  const older = await (await fetch(endpoint + '/history?' + params)).json();
+  assert.deepEqual(older.readings.map(({ id }) => id), ['gw1-101']);
+  assert.equal(older.nextCursor, null);
+  assert.equal((await fetch(endpoint + '/history?sensor=invalid')).status, 400);
+
+  const stream = await fetch(endpoint + '/events', { signal: AbortSignal.timeout(5000) });
+  const reader = stream.body.getReader();
+  const readSnapshotEvent = async () => {
+    const { value } = await reader.read();
+    return JSON.parse(Buffer.from(value).toString('utf8').split('data: ')[1]);
+  };
+  try {
+    const payload = await readSnapshotEvent();
+    assert.equal(payload.count, readings.length + backlog.length);
+    assert.equal(payload.latestBySensor.TDS.value, 64);
+
+    const reading = { ...readings[0], id: 'gw1-171', value: 88 };
+    dropNextWriteResponse = true;
+    assert.equal((await post({ readings: [reading] })).status, 503);
+    assert.equal((await snapshot()).count, payload.count + 1);
+
+    const retry = await post({ readings: [reading] });
+    assert.equal(retry.status, 201);
+    assert.deepEqual((await retry.json()).acceptedIds, ['gw1-171']);
+    const recovered = await readSnapshotEvent();
+    assert.equal(recovered.count, payload.count + 1);
+    assert.equal(recovered.latestBySensor.TDS.value, 88);
+  } finally {
+    await reader.cancel().catch(() => {});
   }
-  assert.deepEqual((await snapshot()).history.map(({ id }) => id), [...readings, ...backlog].map(({ id }) => id));
 });

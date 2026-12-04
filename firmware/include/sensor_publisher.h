@@ -27,6 +27,12 @@ inline SensorLabel labelFor(SensorKind sensor) {
 #include "gateway_wifi.h"
 #include "render_ca.h"
 
+#ifndef KAEW_DEVICE_TOKEN
+#define KAEW_DEVICE_TOKEN ""
+#endif
+
+constexpr char sensorDeviceToken[] = KAEW_DEVICE_TOKEN;
+
 constexpr char sensorEndpoint[] = "https://kaew-cloud.onrender.com/api/sensors";
 constexpr size_t sensorBatchLimit = 64;
 constexpr unsigned long uploadRetryMs = 5000;
@@ -36,7 +42,7 @@ WiFiClientSecure sensorClient;
 HTTPClient sensorRequest;
 
 inline bool sensorUploadReady() {
-  return WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000 &&
+  return sensorDeviceToken[0] && WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000 &&
          (!uploadFailed || millis() - lastUploadFailureMs >= uploadRetryMs);
 }
 
@@ -107,6 +113,7 @@ inline bool publishSensorBatch(const SensorReading* batch, size_t count) {
     return false;
   }
   sensorRequest.addHeader("Content-Type", "application/json");
+  sensorRequest.addHeader("Authorization", String("Bearer ") + sensorDeviceToken);
   const int status = sensorRequest.POST(payload);
   bool confirmed = false;
   if (status > 0) {
@@ -127,7 +134,9 @@ inline void beginSensorPublisher() {
   sensorClient.setHandshakeTimeout(3);
   sensorRequest.setReuse(true);
   sensorRequest.setConnectTimeout(3000);
-  sensorRequest.setTimeout(3000);
+  sensorRequest.setTimeout(10000);
+  sensorRequest.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!sensorDeviceToken[0]) Serial.println("Sensor upload disabled: configure KAEW_DEVICE_TOKEN");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(wifiSsid, wifiPassword);
