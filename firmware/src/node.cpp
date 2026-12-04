@@ -16,9 +16,18 @@
 namespace
 {
 
-  constexpr float VREF = 3.3f; // แรงดันอ้างอิง ADC ของ ESP32-S3 (3.3V)
-  constexpr int SCOUNT = 30;   // จำนวนตัวอย่างสำหรับ Median Filter
   constexpr uint32_t sensorSampleIntervalMs = 500;
+  uint32_t lastSensorSampleAt = 0;
+
+#if USE_TDS
+  constexpr int tdsSampleCount = 30;
+  constexpr uint32_t tdsSampleIntervalMs = 40;
+  constexpr uint32_t tdsReportIntervalMs = 800;
+  int tdsSamplesMv[tdsSampleCount];
+  int nextTdsSample = 0;
+  uint32_t lastTdsSampleAt = 0;
+  uint32_t lastTdsReportAt = 0;
+#endif
 
   HX711 scale;
   constexpr float calibrationFactor = 735.7f;
@@ -52,9 +61,10 @@ namespace
     }
   }
 
+#if USE_TDS
   int getMedianNum(const int bArray[], int iFilterLen)
   {
-    int bTab[SCOUNT];
+    int bTab[tdsSampleCount];
     for (int i = 0; i < iFilterLen; i++)
     {
       bTab[i] = bArray[i];
@@ -78,19 +88,26 @@ namespace
     return (bTab[iFilterLen / 2] + bTab[iFilterLen / 2 - 1]) / 2;
   }
 
-  // อ่านแรงดันเฉลี่ย (Median Filter) ส่วนการชดเชยอุณหภูมิและแปลงเป็น ppm ทำที่ gateway
-  float readTdsVoltage(int pin)
+  // ส่งค่ามัธยฐานของแรงดันให้ Gateway ชดเชยอุณหภูมิและคำนวณ ppm
+  void updateTds(uint32_t now)
   {
-    int analogBuffer[SCOUNT];
-    for (int i = 0; i < SCOUNT; i++)
+    if (now - lastTdsSampleAt >= tdsSampleIntervalMs)
     {
-      analogBuffer[i] = analogRead(pin);
-      delay(5); // เว้นระยะอ่าน 5 ms ต่อตัวอย่าง (รวม 150 ms)
+      lastTdsSampleAt = now;
+      tdsSamplesMv[nextTdsSample] = analogReadMilliVolts(TDS_PIN);
+      nextTdsSample = (nextTdsSample + 1) % tdsSampleCount;
     }
 
-    // แปลงค่า ADC 12-bit (0-4095) เป็นแรงดัน (Volt)
-    return getMedianNum(analogBuffer, SCOUNT) * VREF / 4096.0f;
+    if (now - lastTdsReportAt < tdsReportIntervalMs)
+      return;
+
+    lastTdsReportAt = now;
+    const float voltage = getMedianNum(tdsSamplesMv, tdsSampleCount) / 1000.0f;
+    Serial.printf("tds_v=%.3f\n", voltage);
+    if (validSensorValue(SensorKind::TdsVoltage, voltage))
+      Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::TdsVoltage), voltage);
   }
+#endif
 } // namespace
 
 void setup()
@@ -109,6 +126,11 @@ void setup()
 #if USE_TDS
   pinMode(TDS_PIN, INPUT);
   analogSetPinAttenuation(TDS_PIN, ADC_11db);
+  for (int &sampleMv : tdsSamplesMv)
+  {
+    sampleMv = analogReadMilliVolts(TDS_PIN);
+    delay(5);
+  }
 #else
   Serial.println("TDS off (USE_TDS=0)");
 #endif
@@ -119,19 +141,29 @@ void setup()
 #endif
 
   Serial.printf("Sensor UART TX on GPIO %d\n", sensorNodeTxPin);
+  const uint32_t now = millis();
+#if USE_TDS
+  lastTdsSampleAt = now;
+  lastTdsReportAt = now;
+#endif
+  lastSensorSampleAt = now - sensorSampleIntervalMs;
 }
 
 void loop()
 {
-  const uint32_t started = millis();
-
-  // 1. อ่านแรงดันจากหัววัด TDS
-  float tdsVoltage = -1.0f;
+  const uint32_t now = millis();
 #if USE_TDS
-  tdsVoltage = readTdsVoltage(TDS_PIN);
+  updateTds(now);
 #endif
 
-  // 2. อ่านค่าระดับน้ำ
+  if (now - lastSensorSampleAt < sensorSampleIntervalMs)
+  {
+    delay(1);
+    return;
+  }
+  lastSensorSampleAt = now;
+
+  // อ่านค่าระดับน้ำ
   bool wet = false;
   const char *waterLevel = "unknown";
 #if USE_LEVEL
@@ -139,7 +171,7 @@ void loop()
   waterLevel = wet ? "wet" : "dry";
 #endif
 
-  // 3. อ่านน้ำหนักจาก HX711
+  // อ่านน้ำหนักจาก HX711
   bool validWeight = false;
   float grams = 0.0f;
   if (tared && scale.is_ready())
@@ -148,17 +180,10 @@ void loop()
     validWeight = validSensorValue(SensorKind::Weight, grams);
   }
 
-  Serial.printf("tds_v=%.3f water_level=%s weight_g=%.2f\n",
-                tdsVoltage, waterLevel, validWeight ? grams : NAN);
+  Serial.printf("water_level=%s weight_g=%.2f\n", waterLevel, validWeight ? grams : NAN);
 
-  if (validSensorValue(SensorKind::TdsVoltage, tdsVoltage))
-    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::TdsVoltage), tdsVoltage);
   if (validWeight)
     Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Weight), grams);
   if (USE_LEVEL)
     Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), wet ? 1.0 : 0.0);
-
-  const uint32_t elapsed = millis() - started;
-  if (elapsed < sensorSampleIntervalMs)
-    delay(sensorSampleIntervalMs - elapsed);
 }
