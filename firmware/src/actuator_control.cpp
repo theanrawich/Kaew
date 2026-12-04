@@ -36,8 +36,8 @@ void initializeActuatorOutput() {}
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <atomic>
 #include <ctime>
+#include <freertos/queue.h>
 
 #include "gateway_wifi.h"
 #include "render_ca.h"
@@ -55,23 +55,17 @@ constexpr uint32_t relayPollOnMs = 250;
 constexpr uint32_t relayRetryMs = 500;
 constexpr uint32_t relayWatchdogTickMs = 20;
 
-std::atomic<bool> motorOn{false};
-std::atomic<uint32_t> motorLeaseDeadlineMs{0};
+struct ActuatorCommand {
+  bool on;
+  uint32_t leaseMs;
+};
 
-void turnMotorOff() {
-  motorLeaseDeadlineMs.store(0, std::memory_order_release);
-  digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
-  if (motorOn.exchange(false, std::memory_order_acq_rel)) Serial.println("Actuator | motor stopped");
-}
+QueueHandle_t actuatorCommandQueue = nullptr;
 
-void turnMotorOn(uint32_t leaseMs) {
-  if (leaseMs == 0) {
-    turnMotorOff();
-    return;
-  }
-  motorLeaseDeadlineMs.store(millis() + leaseMs, std::memory_order_release);
-  digitalWrite(MOTOR_RELAY_PIN, relayOnLevel);
-  if (!motorOn.exchange(true, std::memory_order_acq_rel)) Serial.println("Actuator | motor running");
+void publishActuatorCommand(bool on, uint32_t leaseMs) {
+  if (!actuatorCommandQueue) return;
+  const ActuatorCommand command{on && leaseMs > 0, on ? leaseMs : 0};
+  xQueueOverwrite(actuatorCommandQueue, &command);
 }
 
 bool readActuatorCommand(bool& requestedOn, uint32_t& leaseMs) {
@@ -92,13 +86,10 @@ bool readActuatorCommand(bool& requestedOn, uint32_t& leaseMs) {
   }
 
   JsonDocument response;
-  WiFiClient* stream = http.getStreamPtr();
-  if (!stream) {
-    http.end();
-    return false;
-  }
-  const DeserializationError error = deserializeJson(response, *stream);
+  const String payload = http.getString();
   http.end();
+  if (payload.length() == 0) return false;
+  const DeserializationError error = deserializeJson(response, payload);
   if (error) return false;
   requestedOn = response["on"].as<bool>();
   leaseMs = response["leaseMs"] | 0U;
@@ -133,35 +124,57 @@ void pollActuator(void*) {
       continue;
     }
     if (requestedOn && leaseMs > 0) {
-      turnMotorOn(leaseMs);
+      publishActuatorCommand(true, leaseMs);
       nextPollAt = millis() + relayPollOnMs;
     } else {
-      turnMotorOff();
+      publishActuatorCommand(false, 0);
       nextPollAt = millis() + relayPollOffMs;
     }
   }
 }
 
 void enforceMotorLease(void*) {
+  bool motorOn = false;
+  uint32_t motorLeaseDeadlineMs = 0;
   for (;;) {
-    const uint32_t deadline = motorLeaseDeadlineMs.load(std::memory_order_acquire);
-    if (motorOn.load(std::memory_order_acquire) && deadline != 0 &&
-        static_cast<int32_t>(millis() - deadline) >= 0 &&
-        motorLeaseDeadlineMs.load(std::memory_order_acquire) == deadline) {
-      turnMotorOff();
+    ActuatorCommand command{};
+    if (xQueueReceive(actuatorCommandQueue, &command, pdMS_TO_TICKS(relayWatchdogTickMs)) == pdPASS) {
+      if (command.on && command.leaseMs > 0) {
+        motorLeaseDeadlineMs = millis() + command.leaseMs;
+        if (!motorOn) {
+          digitalWrite(MOTOR_RELAY_PIN, relayOnLevel);
+          motorOn = true;
+          Serial.println("Actuator | motor running");
+        }
+      } else {
+        motorLeaseDeadlineMs = 0;
+        if (motorOn) {
+          digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
+          motorOn = false;
+          Serial.println("Actuator | motor stopped");
+        }
+      }
     }
-    vTaskDelay(pdMS_TO_TICKS(relayWatchdogTickMs));
+
+    if (motorOn && motorLeaseDeadlineMs != 0 &&
+        static_cast<int32_t>(millis() - motorLeaseDeadlineMs) >= 0) {
+      digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
+      motorOn = false;
+      motorLeaseDeadlineMs = 0;
+      Serial.println("Actuator | lease expired; motor stopped");
+    }
   }
 }
 }  // namespace
 
 bool startActuatorControl() {
   if (!deviceToken[0]) return false;
+  actuatorCommandQueue = xQueueCreate(1, sizeof(ActuatorCommand));
+  if (!actuatorCommandQueue) return false;
   if (xTaskCreate(enforceMotorLease, "kaew-motor-safe", 2048, nullptr, TaskPriority::actuatorSafety, nullptr) != pdPASS) {
     return false;
   }
   if (xTaskCreate(pollActuator, "kaew-actuator", 6144, nullptr, TaskPriority::actuatorPoll, nullptr) != pdPASS) {
-    turnMotorOff();
     return false;
   }
   return true;
