@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { createServer as httpServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import test from 'node:test';
 
@@ -11,7 +11,10 @@ test('sensor API persists authenticated batches, validates replays and reloads h
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec('create role anon; create role authenticated; create role service_role;');
-  await db.exec(await readFile(new URL('../supabase/migrations/20261204045359_kaew_sensor_history.sql', import.meta.url), 'utf8'));
+  const migrations = new URL('../supabase/migrations/', import.meta.url);
+  for (const file of (await readdir(migrations)).filter((file) => file.endsWith('.sql')).sort()) {
+    await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+  }
   const allowed = await db.query(
     "select has_function_privilege('anon', 'public.kaew_store_sensor_batch(jsonb,timestamptz)', 'execute') as anon, " +
     "has_function_privilege('service_role', 'public.kaew_store_sensor_batch(jsonb,timestamptz)', 'execute') as service",
@@ -19,6 +22,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
   assert.deepEqual(allowed.rows[0], { anon: false, service: true });
 
   let databaseOffline = false;
+  let dropNextWriteResponse = false;
   let releaseWrite;
   const rpc = httpServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
@@ -40,6 +44,11 @@ test('sensor API persists authenticated batches, validates replays and reloads h
         await transaction.exec("set local role service_role; set local timezone = 'Asia/Bangkok';");
         return transaction.query('select public.' + name + '(' + parameters + ') as payload', args);
       });
+      if (dropNextWriteResponse && name === 'kaew_store_sensor_batch') {
+        dropNextWriteResponse = false;
+        res.destroy();
+        return;
+      }
       res.end(JSON.stringify(rows[0].payload));
     } catch (error) {
       res.writeHead(error.code === '23505' ? 409 : 500);
@@ -169,11 +178,29 @@ test('sensor API persists authenticated batches, validates replays and reloads h
   assert.equal(older.nextCursor, null);
   assert.equal((await fetch(endpoint + '/history?sensor=invalid')).status, 400);
 
-  const stream = await fetch(endpoint + '/events');
+  const stream = await fetch(endpoint + '/events', { signal: AbortSignal.timeout(5000) });
   const reader = stream.body.getReader();
-  const event = await reader.read();
-  const payload = JSON.parse(Buffer.from(event.value).toString('utf8').split('data: ')[1]);
-  assert.equal(payload.count, readings.length + backlog.length);
-  assert.equal(payload.latestBySensor.TDS.value, 64);
-  await reader.cancel();
+  const readSnapshotEvent = async () => {
+    const { value } = await reader.read();
+    return JSON.parse(Buffer.from(value).toString('utf8').split('data: ')[1]);
+  };
+  try {
+    const payload = await readSnapshotEvent();
+    assert.equal(payload.count, readings.length + backlog.length);
+    assert.equal(payload.latestBySensor.TDS.value, 64);
+
+    const reading = { ...readings[0], id: 'gw1-171', value: 88 };
+    dropNextWriteResponse = true;
+    assert.equal((await post({ readings: [reading] })).status, 503);
+    assert.equal((await snapshot()).count, payload.count + 1);
+
+    const retry = await post({ readings: [reading] });
+    assert.equal(retry.status, 201);
+    assert.deepEqual((await retry.json()).acceptedIds, ['gw1-171']);
+    const recovered = await readSnapshotEvent();
+    assert.equal(recovered.count, payload.count + 1);
+    assert.equal(recovered.latestBySensor.TDS.value, 88);
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
 });
