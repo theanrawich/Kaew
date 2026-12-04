@@ -1,0 +1,64 @@
+const retentionMs = 5 * 60_000;
+const maxEvents = 256;
+
+export function createReminderApi({ token, chatId, send, readBody, authorizeDevice, request = fetch }) {
+  const events = new Map();
+
+  async function sendTelegram() {
+    try {
+      const response = await request(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: 'Kaew ⏰ ถึงเวลาดื่มน้ำแล้ว ยกแก้วขึ้นเพื่อหยุดเสียงเตือน' }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
+      const result = await response.json();
+      if (response.ok && result.ok === true) return true;
+      console.warn('Telegram reminder rejected (HTTP %d)', response.status);
+    } catch {
+      // The URL contains the bot token, so only log a fixed message.
+      console.warn('Telegram reminder request failed');
+    }
+    return false;
+  }
+
+  return async function receive(req, res) {
+    if (!authorizeDevice(req, res)) return;
+    if (!/^\d+:[\w-]+$/.test(token) || !chatId) return send(res, 503, { error: 'Telegram ยังไม่ได้ตั้งค่า' });
+
+    let eventId;
+    try {
+      const raw = await readBody(req, 1024);
+      eventId = JSON.parse(raw.toString('utf8'))?.eventId;
+    } catch (error) {
+      return send(res, error instanceof RangeError ? 413 : 400, { error: 'ข้อมูลแจ้งเตือนไม่ถูกต้อง' });
+    }
+    if (typeof eventId !== 'string' || !/^[0-9a-f]{12}-[1-9][0-9]{0,19}$/.test(eventId)) {
+      return send(res, 400, { error: 'รหัสแจ้งเตือนไม่ถูกต้อง' });
+    }
+
+    const now = Date.now();
+    for (const [id, event] of events) {
+      if (event.expiresAt <= now) events.delete(id);
+    }
+
+    let event = events.get(eventId);
+    if (!event) {
+      if (events.size >= maxEvents) return send(res, 503, { error: 'คิวแจ้งเตือนเต็ม' });
+      event = { expiresAt: Infinity };
+      event.delivery = sendTelegram().then((delivered) => {
+        if (delivered) event.expiresAt = Date.now() + retentionMs;
+        else events.delete(eventId);
+        return delivered;
+      });
+      events.set(eventId, event);
+    }
+
+    if (await event.delivery) {
+      res.writeHead(204);
+      return res.end();
+    }
+    return send(res, 502, { error: 'ส่ง Telegram ไม่สำเร็จ' });
+  };
+}
