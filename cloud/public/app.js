@@ -1,4 +1,18 @@
 const $ = (id) => document.getElementById(id);
+const themeToggle = $('theme-toggle');
+const savedTheme = localStorage.getItem('kaew-theme');
+if (savedTheme !== 'light') document.body.classList.add('theme-dark');
+function updateThemeToggle() {
+  const dark = document.body.classList.contains('theme-dark');
+  themeToggle.textContent = dark ? '☀ สว่าง' : '☾ มืด';
+  themeToggle.setAttribute('aria-label', dark ? 'เปลี่ยนเป็นธีมสว่าง' : 'เปลี่ยนเป็นธีมมืด');
+}
+updateThemeToggle();
+themeToggle.addEventListener('click', () => {
+  const dark = document.body.classList.toggle('theme-dark');
+  localStorage.setItem('kaew-theme', dark ? 'dark' : 'light');
+  updateThemeToggle();
+});
 const formatTime = (value) => new Date(value).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'medium' });
 function renderTranscripts(items = []) {
   $('voice-count').textContent = String(items.length);
