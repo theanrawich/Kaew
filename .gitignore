@@ -1,3 +1,5 @@
 .pio/
 /node_modules/
 /firmware/include/gateway_wifi.h
+/.claude/
+/skills-lock.json
