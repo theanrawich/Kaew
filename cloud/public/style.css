@@ -17,3 +17,5 @@
 .sensor-history-filters button{min-height:34px}
 #sensor-history-status{min-height:1.5em}
 #sensor-history-more{margin-top:10px}
+
+.voice-mic.voice-nav-icon{width:46px;height:46px;border-radius:13px}.voice-mic.voice-nav-icon svg{width:25px;height:25px}
