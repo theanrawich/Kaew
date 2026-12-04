@@ -10,6 +10,7 @@
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
+#include "speaker_playback.h"
 #include "tds.h"
 #include "task_priorities.h"
 
@@ -294,6 +295,11 @@ void setup() {
   if (!startMicrophoneCapture()) Serial.println("Voice unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
 #else
   Serial.println("Microphone off (USE_MIC=0)");
+#endif
+#if USE_SPEAKER
+  if (!startSpeakerPlayback()) Serial.println("Speaker unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
+#else
+  Serial.println("Speaker off (USE_SPEAKER=0)");
 #endif
 #else
   Serial.println("Cloud upload disabled: configure include/gateway_wifi.h");
