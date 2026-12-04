@@ -81,15 +81,20 @@ begin
   )
   insert into kaew.sensor_readings (id, sensor, value, unit, measured_at, received_at)
   select incoming.id, incoming.sensor, incoming.value, incoming.unit, incoming.measured_at, render_received_at
-  from jsonb_to_recordset(batch) as incoming(id text, sensor text, value double precision, unit text, measured_at timestamptz)
-  join new_ids using (id);
+  from rows from (
+    jsonb_to_recordset(batch) as (id text, sensor text, value double precision, unit text, measured_at timestamptz)
+  ) with ordinality as incoming
+  join new_ids using (id)
+  order by incoming.ordinality;
 
   get diagnostics added = row_count;
-  if added = 0 then return null; end if;
+  if added > 0 then
+    update kaew.sensor_totals
+    set reading_count = reading_count + added, revision = revision + 1
+    where singleton;
+  end if;
 
-  update kaew.sensor_totals
-  set reading_count = reading_count + added, revision = revision + 1
-  where singleton;
+  -- A retry can be Render's first response for a batch that already committed.
   return public.kaew_sensor_snapshot(false);
 end;
 $$;
