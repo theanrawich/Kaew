@@ -20,10 +20,34 @@
     </section>
     <section class="page sensor-page hidden" id="sensor-view"><div class="heading"><div><div class="eyebrow">ข้อมูลอุปกรณ์</div><h1>Sensor<span>.</span></h1><p>ค่าล่าสุดจากเซนเซอร์ที่เชื่อมต่อ</p></div><span class="live"><i></i> <span id="sensor-status">กำลังเชื่อมต่อ</span></span></div><div class="sensor-cards">
       <article class="weight-card" data-sensor-card="hx711"><div class="weight-label"><span class="weight-symbol">↕</span><span>น้ำหนักปัจจุบัน</span></div><div class="weight-reading" id="hx711-value">— <small>g</small></div><div class="weight-divider"></div><div class="weight-footer"><span class="weight-device"><i></i><b id="hx711-name">รอข้อมูลจาก HX711</b></span><span id="hx711-time">ยังไม่ได้รับข้อมูล</span></div></article>
-      <article class="weight-card" data-sensor-card="tds"><div class="weight-label"><span class="weight-symbol tds-symbol">◉</span><span>คุณภาพน้ำ (TDS)</span></div><div class="weight-reading" id="tds-value">— <small>ADC</small></div><div class="weight-divider"></div><div class="weight-footer"><span class="weight-device"><i></i><b id="tds-name">รอข้อมูลจาก TDS</b></span><span id="tds-time">ยังไม่ได้รับข้อมูล</span></div></article>
+      <article class="weight-card" data-sensor-card="tds"><div class="weight-label"><span class="weight-symbol tds-symbol">◉</span><span>คุณภาพน้ำ (TDS)</span></div><div class="weight-reading" id="tds-value">— <small>ppm</small></div><div class="weight-divider"></div><div class="weight-footer"><span class="weight-device"><i></i><b id="tds-name">รอข้อมูลจาก TDS</b></span><span id="tds-time">ยังไม่ได้รับข้อมูล</span></div></article>
       <article class="weight-card" data-sensor-card="temp"><div class="weight-label"><span class="weight-symbol temp-symbol">℃</span><span>อุณหภูมิ</span></div><div class="weight-reading" id="temp-value">— <small>°C</small></div><div class="weight-divider"></div><div class="weight-footer"><span class="weight-device"><i></i><b id="temp-name">รอข้อมูลจาก Temp</b></span><span id="temp-time">ยังไม่ได้รับข้อมูล</span></div></article>
       <article class="weight-card water-card" data-sensor-card="water"><div class="weight-label"><span class="weight-symbol water-symbol">≈</span><span>ระดับน้ำ</span></div><div class="water-reading unknown" id="water-value">รอข้อมูล</div><div class="weight-divider"></div><div class="weight-footer"><span class="weight-device"><i></i><b id="water-name">รอข้อมูลจาก Water Level</b></span><span id="water-time">ยังไม่ได้รับข้อมูล</span></div></article>
-    </div><footer>KAЕW DEVICE CONSOLE <span>อัปเดตเมื่อได้รับข้อมูล</span></footer></section>
+    </div>
+    <section class="panel history sensor-history" aria-labelledby="sensor-history-title">
+      <div class="panel-heading"><h3 id="sensor-history-title">ประวัติเซนเซอร์</h3></div>
+      <form id="sensor-history-form" class="sensor-history-filters">
+        <label>เซนเซอร์
+          <select name="sensor">
+            <option value="">ทั้งหมด</option>
+            <option value="tds">TDS</option>
+            <option value="temperature">อุณหภูมิ</option>
+            <option value="water_level">ระดับน้ำ</option>
+            <option value="hx711">น้ำหนัก</option>
+          </select>
+        </label>
+        <label>ตั้งแต่ <input type="datetime-local" name="from" step="1" required></label>
+        <label>ถึง <input type="datetime-local" name="to" step="1" required></label>
+        <button type="submit" class="primary">ดูประวัติ</button>
+      </form>
+      <p id="sensor-history-status" class="history-count" role="status"></p>
+      <div class="table-wrap">
+        <table><thead><tr><th scope="col">เวลา</th><th scope="col">เซนเซอร์</th><th scope="col">ค่า</th><th scope="col">หน่วย</th></tr></thead>
+          <tbody id="sensor-history-rows"></tbody></table>
+      </div>
+      <button type="button" class="text-button" id="sensor-history-more" hidden>โหลดรายการก่อนหน้า</button>
+    </section>
+    <footer>KAЕW DEVICE CONSOLE <span>อัปเดตเมื่อได้รับข้อมูล</span></footer></section>
     <section class="page voice-page hidden" id="voice-view">
       <div class="heading"><div><div class="eyebrow">แปลงเสียงเป็นข้อความ</div><h1>Voice<span>.</span></h1><p>ข้อความภาษาไทยจากไมโครโฟน Gateway</p></div><div class="voice-live" id="voice-status"><i></i><span>รอรับเสียงจาก Gateway</span></div></div>
       <div class="voice-toolbar"><div class="voice-toolbar-copy"><span class="voice-mic">◖</span><div><b>Voice transcription</b><small>แสดงข้อความใหม่ล่าสุดก่อน · สูงสุด 50 รายการ</small></div></div><div class="voice-toolbar-actions"><div class="voice-count"><b id="voice-count">0</b><span>/ 50 รายการ</span></div></div></div>

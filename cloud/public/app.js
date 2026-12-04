@@ -94,7 +94,7 @@ function showWeight(id, value, unit) {
 
 const sensorCards = {
   hx711: { value: 'hx711-value', name: 'hx711-name', time: 'hx711-time', unit: 'g', match: /hx711|weight|load.?cell/i },
-  tds: { value: 'tds-value', name: 'tds-name', time: 'tds-time', unit: 'ADC', match: /tds/i },
+  tds: { value: 'tds-value', name: 'tds-name', time: 'tds-time', unit: 'ppm', match: /tds/i },
   temp: { value: 'temp-value', name: 'temp-name', time: 'temp-time', unit: '°C', match: /temp|thermo/i },
   water: { value: 'water-value', name: 'water-name', time: 'water-time', match: /water.?level|water|level|float.?switch/i },
 };
@@ -146,12 +146,92 @@ const sensorEvents = new EventSource('/api/sensors/events');
 sensorEvents.onmessage = ({ data }) => render(JSON.parse(data));
 sensorEvents.onopen = () => { $('sensor-status').textContent = 'เชื่อมต่อแล้ว'; };
 sensorEvents.onerror = () => { $('sensor-status').textContent = 'กำลังเชื่อมต่อใหม่'; };
+const historyForm = $('sensor-history-form');
+const historyRows = $('sensor-history-rows');
+const historyStatus = $('sensor-history-status');
+const historyMore = $('sensor-history-more');
+const historyDateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle: 'short', timeStyle: 'medium' });
+let historyQuery;
+let historyCursor;
+let historyRequest;
+let historyOpened = false;
+
+function localDateTime(date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 19);
+}
+
+async function loadSensorHistory(cursor) {
+  historyRequest?.abort();
+  const request = new AbortController();
+  historyRequest = request;
+  const query = new URLSearchParams(historyQuery);
+  if (cursor) query.set('cursor', cursor);
+  historyMore.disabled = true;
+  historyStatus.textContent = 'กำลังโหลดประวัติ…';
+  try {
+    const response = await fetch('/api/sensors/history?' + query, { signal: request.signal });
+    if (!response.ok) throw new Error('History request failed');
+    const { readings, nextCursor } = await response.json();
+    if (request.signal.aborted) return;
+    if (!cursor) historyRows.replaceChildren();
+    for (const reading of readings) {
+      const row = historyRows.insertRow();
+      row.insertCell().textContent = historyDateFormat.format(new Date(reading.measuredAt ?? reading.timestamp));
+      row.insertCell().textContent = reading.sensor;
+      row.insertCell().textContent = Number(reading.value).toLocaleString();
+      row.insertCell().textContent = reading.unit || '—';
+    }
+    historyCursor = nextCursor;
+    historyMore.hidden = !nextCursor;
+    historyStatus.textContent = historyRows.rows.length
+      ? 'แสดง ' + historyRows.rows.length.toLocaleString() + ' รายการ'
+      : 'ไม่มีข้อมูลในช่วงเวลาที่เลือก';
+  } catch {
+    if (!request.signal.aborted) historyStatus.textContent = 'โหลดประวัติไม่ได้ กรุณาลองใหม่';
+  } finally {
+    if (!request.signal.aborted) historyMore.disabled = false;
+  }
+}
+
+function searchSensorHistory() {
+  const selected = new FormData(historyForm);
+  const from = new Date(selected.get('from'));
+  const to = new Date(selected.get('to'));
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from >= to) {
+    historyStatus.textContent = 'เลือกเวลาสิ้นสุดให้หลังเวลาเริ่มต้น';
+    return;
+  }
+  historyQuery = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+  if (selected.get('sensor')) historyQuery.set('sensor', selected.get('sensor'));
+  historyMore.hidden = true;
+  historyRows.replaceChildren();
+  historyCursor = null;
+  void loadSensorHistory();
+}
+
+historyForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  searchSensorHistory();
+});
+historyMore.addEventListener('click', () => void loadSensorHistory(historyCursor));
+
+function openSensorHistory() {
+  if (historyOpened) return;
+  historyOpened = true;
+  const now = Date.now();
+  historyForm.elements.from.value = localDateTime(new Date(now - 3600000));
+  historyForm.elements.to.value = localDateTime(new Date(now + 1000));
+  searchSensorHistory();
+}
+
 function navigate(view) {
   const current = ['dashboard', 'sensor', 'voice', 'tts'].includes(view) ? view : 'dashboard';
   for (const page of ['dashboard', 'sensor', 'voice', 'tts']) $(`${page}-view`).classList.toggle('hidden', current !== page);
   $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current[0].toUpperCase() + current.slice(1);
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === current));
   syncVoicePolling(current === 'voice');
+  if (current === 'sensor') openSensorHistory();
 }
 document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', link.dataset.view === 'voice' ? '/voice' : link.dataset.view === 'tts' ? '/tts' : `/#${link.dataset.view}`); }));
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => { navigate(button.dataset.go); history.replaceState(null, '', `/#${button.dataset.go}`); }));

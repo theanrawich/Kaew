@@ -10,3 +10,7 @@ services:
         sync: false
       - key: KAEW_DEVICE_TOKEN
         sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
