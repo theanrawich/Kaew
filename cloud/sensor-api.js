@@ -29,6 +29,7 @@ function dashboardSnapshot(snapshot) {
     sensorTypes.get(row.sensor).label, readingForDashboard(row),
   ]));
   return {
+    revision: Number(snapshot.revision ?? 0),
     latest: snapshot.latest ? readingForDashboard(snapshot.latest) : null,
     latestBySensor,
     count: snapshot.count,
@@ -95,7 +96,8 @@ export function createSensorApi({ send, readBody, authorizeDevice }) {
   const event = () => 'data: ' + JSON.stringify(current) + '\n\n';
 
   function updateSnapshot(snapshot) {
-    if (!current || snapshot.count > current.count) current = dashboardSnapshot(snapshot);
+    const incoming = dashboardSnapshot(snapshot);
+    if (!current || incoming.revision > current.revision) current = incoming;
   }
 
   async function receive(req, res) {
@@ -175,7 +177,7 @@ export function createSensorApi({ send, readBody, authorizeDevice }) {
     if (!authorizeDevice(req, res)) return;
     try {
       const snapshot = await rpc('kaew_clear_sensor_data', {});
-      current = dashboardSnapshot(snapshot);
+      updateSnapshot(snapshot);
       const message = event();
       for (const stream of streams) stream.write(message);
       return send(res, 200, { cleared: true });
