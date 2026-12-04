@@ -18,6 +18,7 @@ namespace
 
   constexpr float VREF = 3.3f; // แรงดันอ้างอิง ADC ของ ESP32-S3 (3.3V)
   constexpr int SCOUNT = 30;   // จำนวนตัวอย่างสำหรับ Median Filter
+  constexpr uint32_t sensorSampleIntervalMs = 500;
 
   HX711 scale;
   constexpr float calibrationFactor = 735.7f;
@@ -158,6 +159,6 @@ void loop()
     Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), wet ? 1.0 : 0.0);
 
   const uint32_t elapsed = millis() - started;
-  if (elapsed < 1000)
-    delay(1000 - elapsed);
+  if (elapsed < sensorSampleIntervalMs)
+    delay(sensorSampleIntervalMs - elapsed);
 }
