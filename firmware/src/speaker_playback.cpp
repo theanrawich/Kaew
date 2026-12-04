@@ -145,7 +145,8 @@ bool pollSpeaker(String& pendingAck) {
     Serial.println("Speaker: WAV download incomplete, invalid or out of PSRAM");
     return false;
   }
-  Serial.printf("Speaker: playing %d bytes of WAV\n", size);
+  Serial.printf("Speaker: received %d bytes of WAV\n", size);
+  Serial.println("Speaker: starting playback");
   if (playWav(wav.get(), size)) {
     pendingAck = jobId;
     return true;
