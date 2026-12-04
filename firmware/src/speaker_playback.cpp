@@ -22,7 +22,9 @@
 
 namespace {
 
-constexpr char endpoint[] = "https://kaew-cloud.onrender.com/api/tts/next";
+constexpr char nextEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/next";
+constexpr char ackEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/ack";
+constexpr char jobHeader[] = "X-TTS-Job-Id";
 constexpr char deviceToken[] = KAEW_DEVICE_TOKEN;
 constexpr i2s_port_t speakerPort = I2S_NUM_1;  // The microphone uses I2S_NUM_0.
 constexpr size_t dmaFrames = 256;
@@ -88,7 +90,7 @@ bool playWav(const uint8_t* wav, size_t size) {
   return true;
 }
 
-bool pollSpeaker() {
+bool pollSpeaker(String& pendingAck) {
   WiFiClientSecure client;
   client.setCACert(renderCa);
   client.setHandshakeTimeout(10);
@@ -97,8 +99,23 @@ bool pollSpeaker() {
   http.setConnectTimeout(5000);
   http.setTimeout(15000);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!http.begin(client, endpoint)) return false;
+  const bool acknowledging = pendingAck.length() != 0;
+  if (!http.begin(client, acknowledging ? ackEndpoint : nextEndpoint)) return false;
   http.addHeader("Authorization", String("Bearer ") + deviceToken);
+  if (acknowledging) {
+    http.addHeader("Content-Type", "text/plain");
+    const int status = http.POST(pendingAck);
+    http.end();
+    if (status != HTTP_CODE_NO_CONTENT) {
+      Serial.printf("Speaker: TTS acknowledgement failed (HTTP %d)\n", status);
+      return false;
+    }
+    pendingAck = "";
+    return true;
+  }
+
+  const char* keys[] = {jobHeader};
+  http.collectHeaders(keys, 1);
   const int status = http.GET();
   if (status != HTTP_CODE_OK) {
     http.end();
@@ -107,6 +124,12 @@ bool pollSpeaker() {
     return false;
   }
 
+  const String jobId = http.header(jobHeader);
+  if (jobId.length() != 36) {
+    http.end();
+    Serial.println("Speaker: missing or invalid TTS job ID");
+    return false;
+  }
   const int size = http.getSize();
   if (size <= static_cast<int>(speakerWavHeaderBytes) || size > maxWavBytes) {
     http.end();
@@ -123,18 +146,26 @@ bool pollSpeaker() {
     return false;
   }
   Serial.printf("Speaker: playing %d bytes of WAV\n", size);
-  if (playWav(wav.get(), size)) return true;
+  if (playWav(wav.get(), size)) {
+    pendingAck = jobId;
+    return true;
+  }
   Serial.println("Speaker: I2S write failed");
   return false;
 }
 
 void runSpeaker(void*) {
+  String pendingAck;
   for (;;) {
     if (WiFi.status() != WL_CONNECTED || std::time(nullptr) < 1700000000) {
       delay(1000);
       continue;
     }
-    delay(pollSpeaker() ? 3000 : 10000);
+    if (!pollSpeaker(pendingAck)) {
+      delay(10000);
+    } else if (pendingAck.length() == 0) {
+      delay(3000);
+    }
   }
 }
 

@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createSensorApi } from './sensor-api.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
@@ -12,7 +12,8 @@ const port = Number(process.env.PORT || 3000);
 const voiceHistory = [];
 const ttsQueue = [];
 let ttsPending = 0;
-let nextTtsId = 1;
+const ttsWavHeaderBytes = 44;
+const maxTtsWavBytes = 4 * 1024 * 1024;
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' });
@@ -128,7 +129,9 @@ async function synthesizeEdgeWav(text, voice) {
   const sourceRate = decoded.sampleRate;
   const sourceLength = decoded.samplesDecoded;
   const targetLength = Math.floor(sourceLength * 16000 / sourceRate);
-  const pcm = Buffer.alloc(targetLength * 2);
+  const pcmBytes = targetLength * 2;
+  if (pcmBytes === 0 || ttsWavHeaderBytes + pcmBytes > maxTtsWavBytes) return null;
+  const pcm = Buffer.alloc(pcmBytes);
   for (let i = 0; i < targetLength; i++) {
     const sourcePosition = i * sourceRate / 16000;
     const leftIndex = Math.min(Math.floor(sourcePosition), sourceLength - 1);
@@ -140,7 +143,7 @@ async function synthesizeEdgeWav(text, voice) {
     const value = Math.max(-1, Math.min(1, sample));
     pcm.writeInt16LE(value < 0 ? value * 0x8000 : value * 0x7fff, i * 2);
   }
-  const wavHeader = Buffer.alloc(44);
+  const wavHeader = Buffer.alloc(ttsWavHeaderBytes);
   wavHeader.write('RIFF', 0); wavHeader.writeUInt32LE(36 + pcm.length, 4); wavHeader.write('WAVEfmt ', 8);
   wavHeader.writeUInt32LE(16, 16); wavHeader.writeUInt16LE(1, 20); wavHeader.writeUInt16LE(1, 22);
   wavHeader.writeUInt32LE(16000, 24); wavHeader.writeUInt32LE(32000, 28); wavHeader.writeUInt16LE(2, 32); wavHeader.writeUInt16LE(16, 34);
@@ -173,7 +176,8 @@ http.createServer(async (req, res) => {
     ttsPending += 1;
     try {
       const audio = await synthesizeEdgeWav(text, voice);
-      const item = { id: String(nextTtsId++), text, voice, audio, createdAt: new Date().toISOString() };
+      if (!audio) return send(res, 422, { error: 'ขนาดไฟล์เสียงไม่เหมาะกับ Gateway กรุณาลองใช้ข้อความสั้นลง' });
+      const item = { id: randomUUID(), text, voice, audio, createdAt: new Date().toISOString() };
       ttsQueue.push(item);
       return send(res, 202, { id: item.id, status: 'queued', queueLength: ttsQueue.length });
     } catch (error) {
@@ -183,7 +187,7 @@ http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/tts/next' && req.method === 'GET') {
     if (!authorizeDevice(req, res)) return;
-    const item = ttsQueue.shift();
+    const item = ttsQueue[0];
     if (!item) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
     res.writeHead(200, {
       'Content-Type': 'audio/wav',
@@ -195,6 +199,19 @@ http.createServer(async (req, res) => {
       'X-Content-Type-Options': 'nosniff',
     });
     return res.end(item.audio);
+  }
+  if (url.pathname === '/api/tts/ack' && req.method === 'POST') {
+    if (!authorizeDevice(req, res)) return;
+    let id;
+    try { id = (await readBody(req, 36)).toString('utf8'); }
+    catch { return send(res, 400, { error: 'รหัสงานเสียงไม่ถูกต้อง' }); }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) {
+      return send(res, 400, { error: 'รหัสงานเสียงไม่ถูกต้อง' });
+    }
+    // ACK may be retried after a lost response. Only remove the matching head.
+    if (ttsQueue[0]?.id === id) ttsQueue.shift();
+    res.writeHead(204, { 'Cache-Control': 'no-store' });
+    return res.end();
   }
   if (url.pathname === '/api/stt/typhoon' && req.method === 'POST') {
     if (!authorizeDevice(req, res)) return;
