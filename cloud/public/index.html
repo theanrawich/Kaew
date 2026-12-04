@@ -61,6 +61,11 @@
           <label class="tts-label" for="tts-text">ข้อความที่ต้องการให้อุปกรณ์พูด</label>
           <textarea id="tts-text" name="text" maxlength="2000" placeholder="พิมพ์ข้อความภาษาไทยที่ต้องการให้ลำโพงพูด…" required></textarea>
           <div class="tts-form-footer"><span class="tts-counter"><b id="tts-char-count">0</b> / 2000 ตัวอักษร</span><label class="tts-voice-label" for="tts-voice">เสียงพูด<select id="tts-voice" name="voice"><option value="th-TH-PremwadeeNeural">Premwadee · ผู้หญิง</option><option value="th-TH-NiwatNeural">Niwat · ผู้ชาย</option></select></label></div>
+          <div class="tts-volume">
+            <label class="tts-label" for="tts-volume">ความดัง</label>
+            <input id="tts-volume" name="volume" type="range" min="0" max="100" step="1" value="100" aria-valuetext="100%">
+            <output id="tts-volume-value" for="tts-volume" aria-hidden="true">100%</output>
+          </div>
           <div class="tts-submit-row"><span class="tts-status" id="tts-status" aria-live="polite">เสียงจะถูกส่งเข้าคิว รอ Gateway ดึงไปเล่น</span><button class="primary tts-submit" id="tts-submit" type="submit">สร้างเสียงและส่งเข้าคิว <span>→</span></button></div>
         </form>
       </article>
@@ -69,6 +74,6 @@
     </section>
     <section class="page management-page hidden" id="management-view"><div class="heading"><div><div class="eyebrow">จัดการข้อมูล</div><h1>Data Management<span>.</span></h1><p>ใช้ล้างประวัติและค่าล่าสุดของ Sensor ทั้งหมดที่จัดเก็บในฐานข้อมูล</p></div></div><article class="panel management-panel"><span class="management-icon">▤</span><div><h2>ล้างข้อมูล Sensor</h2><p>การล้างจะลบข้อมูลประวัติและค่าล่าสุดออกจากฐานข้อมูลอย่างถาวร ข้อมูลใหม่ที่อุปกรณ์ส่งมาหลังจากนั้นจะถูกบันทึกตามปกติ</p><button type="button" class="danger-button" id="open-data-management">ล้างข้อมูล Sensor</button></div></article><footer>KAЕW DEVICE CONSOLE <span>DATA MANAGEMENT</span></footer></section>
   </main>
-  <dialog id="data-management-dialog" class="data-management-dialog"><form id="data-management-form"><button type="button" class="dialog-close" id="close-data-management" aria-label="ปิด">×</button><div class="eyebrow">DATA MANAGEMENT</div><h2>ล้างข้อมูล Sensor</h2><p>จะลบประวัติและค่าล่าสุดของ Sensor ทั้งหมด ใส่ Kaew Device Token เพื่อยืนยัน</p><label for="management-token">Kaew Device Token</label><input id="management-token" type="password" autocomplete="off" required><div id="management-status" role="status"></div><div class="management-actions"><button type="button" class="secondary-button" id="cancel-data-management">ยกเลิก</button><button type="submit" class="danger-button" id="confirm-data-management">ยืนยันและล้างข้อมูล</button></div></form></dialog>
+  <dialog id="data-management-dialog" class="data-management-dialog"><form id="data-management-form"><button type="button" class="dialog-close" id="close-data-management" aria-label="ปิด">×</button><div class="eyebrow">DATA MANAGEMENT</div><h2>ล้างข้อมูล Sensor</h2><p>ใส่ Kaew Device Token เพื่อยืนยันการลบประวัติและค่าล่าสุดของ Sensor ทั้งหมด</p><label for="management-token">Kaew Device Token</label><input id="management-token" type="password" autocomplete="off" required><div id="management-status" role="status"></div><div class="management-actions"><button type="button" class="secondary-button" id="cancel-data-management">ยกเลิก</button><button type="submit" class="danger-button" id="confirm-data-management">ยืนยัน</button></div></form></dialog>
   <script src="/app.js"></script>
 </body></html>

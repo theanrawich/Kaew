@@ -52,6 +52,14 @@ function syncVoicePolling(active) {
 }
 
 const ttsText = $('tts-text');
+const ttsVolume = $('tts-volume');
+function updateTtsVolumeLabel() {
+  const value = ttsVolume.value + '%';
+  $('tts-volume-value').value = value;
+  ttsVolume.setAttribute('aria-valuetext', value);
+}
+ttsVolume.addEventListener('input', updateTtsVolumeLabel);
+updateTtsVolumeLabel();
 ttsText.addEventListener('input', () => { $('tts-char-count').textContent = String(ttsText.value.length); });
 $('tts-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -66,7 +74,7 @@ $('tts-form').addEventListener('submit', async (event) => {
   try {
     const response = await fetch('/api/tts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice: $('tts-voice').value }),
+      body: JSON.stringify({ text, voice: $('tts-voice').value, volume: ttsVolume.valueAsNumber }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'สร้างเสียงไม่สำเร็จ');
