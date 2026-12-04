@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createSensorApi } from './sensor-api.js';
+import { createReminderApi } from './reminder-api.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,6 +98,13 @@ function authorizeActuatorControl(req, res) {
 }
 
 const sensorApi = createSensorApi({ send, readBody, authorizeDevice });
+const receiveReminder = createReminderApi({
+  token: process.env.KAEW_TELEGRAM_TOKEN?.trim(),
+  chatId: process.env.KAEW_TELEGRAM_CHAT_ID?.trim(),
+  send,
+  readBody,
+  authorizeDevice,
+});
 
 function isSameOriginRequest(req) {
   const fetchSite = req.headers['sec-fetch-site'];
@@ -254,6 +262,7 @@ http.createServer(async (req, res) => {
       expiresAt: active ? actuatorLeaseUntil : 0,
     }));
   }
+  if (url.pathname === '/api/reminders/drink' && req.method === 'POST') return receiveReminder(req, res);
   if (url.pathname === '/api/tts' && req.method === 'POST') {
     let raw;
     try { raw = await readBody(req, 16 * 1024); }

@@ -254,17 +254,40 @@ historyForm.addEventListener('submit', (event) => {
 historyMore.addEventListener('click', () => void loadSensorHistory(historyCursor));
 
 const managementDialog = $('data-management-dialog');
-$('open-data-management').addEventListener('click', () => { $('management-status').textContent = ''; $('management-token').value = ''; managementDialog.showModal(); });
-for (const id of ['close-data-management', 'cancel-data-management']) $(id).addEventListener('click', () => managementDialog.close());
+const managementToken = $('management-token');
+const managementStatus = $('management-status');
+const cancelManagement = $('cancel-data-management');
+const confirmManagement = $('confirm-data-management');
+
+$('open-data-management').addEventListener('click', () => {
+  managementStatus.textContent = '';
+  delete managementStatus.dataset.state;
+  managementDialog.showModal();
+});
+cancelManagement.addEventListener('click', () => managementDialog.close());
+managementDialog.addEventListener('close', () => { managementToken.value = ''; });
+managementDialog.addEventListener('cancel', (event) => {
+  if (confirmManagement.disabled) event.preventDefault();
+});
+
 $('data-management-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const button = $('confirm-data-management');
-  const status = $('management-status');
-  button.disabled = true;
-  status.textContent = 'กำลังล้างข้อมูล…';
+  if (confirmManagement.disabled) return;
+  confirmManagement.disabled = true;
+  cancelManagement.disabled = true;
+  managementToken.readOnly = true;
+  delete managementStatus.dataset.state;
+  managementStatus.textContent = 'กำลังล้างข้อมูล…';
   try {
-    const response = await fetch('/api/sensors/clear', { method: 'POST', headers: { Authorization: 'Bearer ' + $('management-token').value } });
-    if (!response.ok) throw new Error(response.status === 401 ? 'Token ไม่ถูกต้อง' : 'ล้างข้อมูลไม่สำเร็จ');
+    const response = await fetch('/api/sensors/clear', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + managementToken.value },
+    });
+    if (!response.ok) {
+      throw new Error(response.status === 401
+        ? 'Kaew Device Token ไม่ถูกต้อง'
+        : 'ล้างข้อมูลไม่สำเร็จ กรุณาลองใหม่');
+    }
     historyEpoch += 1;
     historyRequest?.abort();
     historyRequest = null;
@@ -273,10 +296,19 @@ $('data-management-form').addEventListener('submit', async (event) => {
     historyMore.disabled = false;
     historyRows.replaceChildren();
     historyStatus.textContent = 'ล้างข้อมูล Sensor แล้ว';
-    status.textContent = 'ล้างข้อมูลเรียบร้อยแล้ว';
-    $('management-token').value = '';
-  } catch (error) { status.textContent = error.message; }
-  finally { button.disabled = false; }
+    managementStatus.dataset.state = 'success';
+    managementStatus.textContent = 'ล้างข้อมูลเรียบร้อยแล้ว';
+    managementToken.value = '';
+  } catch (error) {
+    managementStatus.dataset.state = 'error';
+    managementStatus.textContent = error instanceof TypeError
+      ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่'
+      : error.message;
+  } finally {
+    confirmManagement.disabled = false;
+    cancelManagement.disabled = false;
+    managementToken.readOnly = false;
+  }
 });
 
 function openSensorHistory() {

@@ -35,6 +35,7 @@ inline SensorLabel labelFor(SensorKind sensor) {
 constexpr char sensorDeviceToken[] = KAEW_DEVICE_TOKEN;
 
 constexpr char sensorEndpoint[] = "https://kaew-cloud.onrender.com/api/sensors";
+constexpr char reminderEndpoint[] = "https://kaew-cloud.onrender.com/api/reminders/drink";
 constexpr size_t sensorBatchLimit = 64;
 constexpr unsigned long uploadRetryMs = 5000;
 unsigned long lastUploadFailureMs = 0;
@@ -42,15 +43,34 @@ bool uploadFailed = false;
 WiFiClientSecure sensorClient;
 HTTPClient sensorRequest;
 
+inline bool cloudUploadReady() {
+  return sensorDeviceToken[0] && WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000;
+}
+
 inline bool sensorUploadReady() {
-  return sensorDeviceToken[0] && WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000 &&
-         (!uploadFailed || millis() - lastUploadFailureMs >= uploadRetryMs);
+  return cloudUploadReady() && (!uploadFailed || millis() - lastUploadFailureMs >= uploadRetryMs);
 }
 
 inline void formatReadingId(uint64_t sequence, char (&id)[34]) {
   snprintf(id, sizeof(id), "%012llx-%llu",
            static_cast<unsigned long long>(ESP.getEfuseMac()),
            static_cast<unsigned long long>(sequence));
+}
+
+// Called by the upload task, which owns the HTTPS client for both endpoints.
+inline int publishDrinkReminder(uint64_t sequence) {
+  char id[34];
+  formatReadingId(sequence, id);
+  char payload[50];
+  snprintf(payload, sizeof(payload), "{\"eventId\":\"%s\"}", id);
+
+  if (!sensorRequest.begin(sensorClient, reminderEndpoint)) return -1;
+  sensorRequest.addHeader("Content-Type", "application/json");
+  sensorRequest.addHeader("Authorization", String("Bearer ") + sensorDeviceToken);
+  const int status = sensorRequest.POST(reinterpret_cast<uint8_t*>(payload), strlen(payload));
+  if (status > 0 && status != 204) sensorRequest.getString();  // Drain before reusing TLS.
+  sensorRequest.end();
+  return status;
 }
 
 inline bool encodeSensorBatch(const SensorReading* batch, size_t count, String& payload) {

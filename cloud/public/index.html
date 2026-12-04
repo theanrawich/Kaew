@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f7f4"><title>Kaew · Sensor dashboard</title><link rel="stylesheet" href="/style.css"></head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="#dashboard"><span class="brand-mark" aria-label="Kaew glass logo"><svg viewBox="0 0 48 48" role="img" aria-hidden="true"><path d="M8 8.5C8 5.8 15.2 4 24 4s16 1.8 16 4.5l-2.8 30c-.5 5-6.1 7.2-13.2 7.2S11.3 43.5 10.8 38.5L8 8.5Z" fill="#e8f4e7" stroke="currentColor" stroke-width="1.5"/><path d="M10 16c4.4-2 23.6-2 28 0l-2.1 21.5c-.4 3.8-5.3 5.6-11.9 5.6s-11.5-1.8-11.9-5.6L10 16Z" fill="#78d28a"/><ellipse cx="24" cy="9" rx="16" ry="4.5" fill="#f3fff3" stroke="currentColor" stroke-width="1.5"/><path d="M10 16c4.4-2 23.6-2 28 0" fill="none" stroke="#c0f0c8" stroke-width="1.3"/><path d="M17 26c0-3.4 1.7-5 3.6-5s3.5 1.6 3.5 5M24 27c0 2.7 1.3 4.1 3 4.1s3-1.4 3-4.1M29.9 26c0-3.4 1.7-5 3.6-5s3.5 1.6 3.5 5" fill="none" stroke="#183b24" stroke-width="1.4" stroke-linecap="round"/><circle cx="15.2" cy="29.5" r="2.3" fill="#f283a6"/><circle cx="36.8" cy="29.5" r="2.3" fill="#f283a6"/><path d="M14 40c2.5 3 17.5 3 20 0" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span><span><b>kaew</b><small>DEVICE CONSOLE</small></span></a>
+    <a class="brand" href="#dashboard" aria-label="Kaew Dashboard"><span class="brand-mark" aria-label="Kaew glass logo"><svg viewBox="0 0 48 48" role="img" aria-hidden="true"><path d="M8 8.5C8 5.8 15.2 4 24 4s16 1.8 16 4.5l-2.8 30c-.5 5-6.1 7.2-13.2 7.2S11.3 43.5 10.8 38.5L8 8.5Z" fill="#e8f4e7" stroke="currentColor" stroke-width="1.5"/><path d="M10 16c4.4-2 23.6-2 28 0l-2.1 21.5c-.4 3.8-5.3 5.6-11.9 5.6s-11.5-1.8-11.9-5.6L10 16Z" fill="#78d28a"/><ellipse cx="24" cy="9" rx="16" ry="4.5" fill="#f3fff3" stroke="currentColor" stroke-width="1.5"/><path d="M10 16c4.4-2 23.6-2 28 0" fill="none" stroke="#c0f0c8" stroke-width="1.3"/><path d="M17 26c0-3.4 1.7-5 3.6-5s3.5 1.6 3.5 5M24 27c0 2.7 1.3 4.1 3 4.1s3-1.4 3-4.1M29.9 26c0-3.4 1.7-5 3.6-5s3.5 1.6 3.5 5" fill="none" stroke="#183b24" stroke-width="1.4" stroke-linecap="round"/><circle cx="15.2" cy="29.5" r="2.3" fill="#f283a6"/><circle cx="36.8" cy="29.5" r="2.3" fill="#f283a6"/><path d="M14 40c2.5 3 17.5 3 20 0" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span><span><b>kaew</b><small>DEVICE CONSOLE</small></span></a>
     <div class="nav-label">WORKSPACE</div>
     <nav>
       <a class="nav-link active" href="#dashboard" data-view="dashboard"><span class="nav-icon">▦</span>Dashboard</a>
@@ -90,9 +90,61 @@
       <div class="tts-info"><span class="tts-info-icon">⌁</span><span><b>ส่งออกทางลำโพง Hardware</b><small>เสียงจะถูกสร้างเป็น WAV PCM 16 kHz แล้วรอ Gateway มารับที่คิว</small></span></div>
       <footer>KAЕW DEVICE CONSOLE <span>EDGE TEXT TO SPEECH</span></footer>
     </section>
-    <section class="page management-page hidden" id="management-view"><div class="heading"><div><div class="eyebrow">จัดการข้อมูล</div><h1>Data Management<span>.</span></h1><p>ใช้ล้างประวัติและค่าล่าสุดของ Sensor ทั้งหมดที่จัดเก็บในฐานข้อมูล</p></div></div><article class="panel management-panel"><span class="management-icon">▤</span><div><h2>ล้างข้อมูล Sensor</h2><p>การล้างจะลบข้อมูลประวัติและค่าล่าสุดออกจากฐานข้อมูลอย่างถาวร ข้อมูลใหม่ที่อุปกรณ์ส่งมาหลังจากนั้นจะถูกบันทึกตามปกติ</p><button type="button" class="danger-button" id="open-data-management">ล้างข้อมูล Sensor</button></div></article><footer>KAЕW DEVICE CONSOLE <span>DATA MANAGEMENT</span></footer></section>
-
+<section class="page management-page hidden" id="management-view" aria-labelledby="management-title">
+      <div class="heading">
+        <div>
+          <h1 id="management-title">Data Management<span>.</span></h1>
+          <p>จัดการข้อมูลเซนเซอร์ที่จัดเก็บในระบบ</p>
+        </div>
+      </div>
+      <section class="panel management-panel" aria-labelledby="management-scope-title">
+        <div class="management-content">
+          <div class="management-panel-heading">
+            <span class="management-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <ellipse cx="12" cy="5" rx="8" ry="3"/>
+                <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>
+              </svg>
+            </span>
+            <div>
+              <h2 id="management-scope-title">ข้อมูลเซนเซอร์</h2>
+              <p>รายการที่จะถูกล้างจากฐานข้อมูล</p>
+            </div>
+          </div>
+          <dl class="management-scope">
+            <div>
+              <dt>ประวัติการวัด</dt>
+              <dd>ค่าที่บันทึกไว้ทั้งหมดจากทุกเซนเซอร์</dd>
+            </div>
+            <div>
+              <dt>ค่าล่าสุด</dt>
+              <dd>ค่าล่าสุดที่จัดเก็บไว้ของแต่ละเซนเซอร์</dd>
+            </div>
+          </dl>
+          <p>ระบบจะบันทึกข้อมูลใหม่จากอุปกรณ์ตามปกติ</p>
+        </div>
+        <div class="management-panel-actions">
+          <div>
+            <h3>ลบข้อมูลถาวร</h3>
+            <p id="management-warning">ข้อมูลที่ล้างแล้วกู้คืนไม่ได้</p>
+          </div>
+          <button type="button" class="danger-button" id="open-data-management" aria-haspopup="dialog" aria-describedby="management-warning">ล้างข้อมูลเซนเซอร์</button>
+        </div>
+      </section>
+    </section>
   </main>
-  <dialog id="data-management-dialog" class="data-management-dialog"><form id="data-management-form"><button type="button" class="dialog-close" id="close-data-management" aria-label="ปิด">×</button><div class="eyebrow">DATA MANAGEMENT</div><h2>ล้างข้อมูล Sensor</h2><p>ใส่ Kaew Device Token เพื่อยืนยันการลบประวัติและค่าล่าสุดของ Sensor ทั้งหมด</p><label for="management-token">Kaew Device Token</label><input id="management-token" type="password" autocomplete="off" required><div id="management-status" role="status"></div><div class="management-actions"><button type="button" class="secondary-button" id="cancel-data-management">ยกเลิก</button><button type="submit" class="danger-button" id="confirm-data-management">ยืนยัน</button></div></form></dialog>
+  <dialog id="data-management-dialog" class="data-management-dialog" aria-labelledby="management-dialog-title" aria-describedby="management-dialog-description">
+    <form id="data-management-form">
+      <h2 id="management-dialog-title">ยืนยันการล้างข้อมูล</h2>
+      <p id="management-dialog-description">ประวัติการวัดและค่าล่าสุดของทุกเซนเซอร์จะถูกลบถาวร</p>
+      <label for="management-token">Kaew Device Token</label>
+      <input id="management-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="management-status" required>
+      <p id="management-status" role="status"></p>
+      <div class="management-actions">
+        <button type="button" class="secondary-button" id="cancel-data-management" autofocus>ยกเลิก</button>
+        <button type="submit" class="danger-button" id="confirm-data-management">ยืนยันการล้าง</button>
+      </div>
+    </form>
+  </dialog>
   <script src="/app.js"></script>
 </body></html>
