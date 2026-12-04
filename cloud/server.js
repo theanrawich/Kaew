@@ -104,7 +104,7 @@ async function transcribeTyphoon(wav) {
   return text;
 }
 
-async function synthesizeEdgeWav(text, voice) {
+async function synthesizeEdgeWav(text, voice, volume) {
   const edgeTts = new EdgeTTS({
     voice,
     lang: 'th-TH',
@@ -132,6 +132,7 @@ async function synthesizeEdgeWav(text, voice) {
   const pcmBytes = targetLength * 2;
   if (pcmBytes === 0 || ttsWavHeaderBytes + pcmBytes > maxTtsWavBytes) return null;
   const pcm = Buffer.alloc(pcmBytes);
+  const gain = volume / 100;
   for (let i = 0; i < targetLength; i++) {
     const sourcePosition = i * sourceRate / 16000;
     const leftIndex = Math.min(Math.floor(sourcePosition), sourceLength - 1);
@@ -140,7 +141,7 @@ async function synthesizeEdgeWav(text, voice) {
     let sample = 0;
     for (const channel of channels) sample += channel[leftIndex] * (1 - fraction) + channel[rightIndex] * fraction;
     sample /= channels.length;
-    const value = Math.max(-1, Math.min(1, sample));
+    const value = Math.max(-1, Math.min(1, sample)) * gain;
     pcm.writeInt16LE(value < 0 ? value * 0x8000 : value * 0x7fff, i * 2);
   }
   const wavHeader = Buffer.alloc(ttsWavHeaderBytes);
@@ -167,6 +168,10 @@ http.createServer(async (req, res) => {
     try { data = JSON.parse(raw.toString('utf8')); }
     catch { return send(res, 400, { error: 'JSON ไม่ถูกต้อง' }); }
     const text = typeof data?.text === 'string' ? data.text.trim() : '';
+    const volume = data?.volume === undefined ? 100 : data.volume;
+    if (!Number.isInteger(volume) || volume < 0 || volume > 100) {
+      return send(res, 400, { error: 'ความดังต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง 100' });
+    }
     const voice = String(data?.voice || 'th-TH-PremwadeeNeural');
     const supportedVoices = new Set(['th-TH-PremwadeeNeural', 'th-TH-NiwatNeural']);
     if (!text) return send(res, 400, { error: 'กรุณาพิมพ์ข้อความก่อนสร้างเสียง' });
@@ -175,7 +180,7 @@ http.createServer(async (req, res) => {
     if (ttsQueue.length + ttsPending >= 10) return send(res, 429, { error: 'คิวเสียงเต็ม กรุณารอให้ Gateway รับเสียงก่อน' });
     ttsPending += 1;
     try {
-      const audio = await synthesizeEdgeWav(text, voice);
+      const audio = await synthesizeEdgeWav(text, voice, volume);
       if (!audio) return send(res, 422, { error: 'ขนาดไฟล์เสียงไม่เหมาะกับ Gateway กรุณาลองใช้ข้อความสั้นลง' });
       const item = { id: randomUUID(), text, voice, audio, createdAt: new Date().toISOString() };
       ttsQueue.push(item);

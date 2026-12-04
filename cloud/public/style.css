@@ -21,3 +21,18 @@
 .voice-mic.voice-nav-icon{width:46px;height:46px;border-radius:13px}.voice-mic.voice-nav-icon svg{width:25px;height:25px}
 
 .sensor-history .panel-heading h3{font-size:17px}.sensor-history-filters label{font-size:13px;gap:6px}.sensor-history-filters :is(input,select){min-height:40px;padding:7px 10px;font-size:14px}.sensor-history-filters button{min-height:40px;padding:0 14px;font-size:13px}.sensor-history #sensor-history-status{font-size:13px;color:#596454}.sensor-history .table-wrap{overflow-x:auto}.sensor-history table{margin-top:8px}.sensor-history th{padding:12px 10px;font-size:12px;letter-spacing:0.2px;color:#66705f}.sensor-history td{padding:13px 10px;font-size:14px;line-height:1.55;color:#343c31;border-bottom:1px solid #e8ece4}.sensor-history tbody tr:nth-child(even){background:#fafbf8}.sensor-history #sensor-history-more{font-size:13px;padding:8px 0}@media(max-width:640px){.sensor-history{padding:16px 12px}.sensor-history th{font-size:11px;padding:10px 8px}.sensor-history td{font-size:13px;padding:11px 8px;white-space:nowrap}.sensor-history-filters label{font-size:12px}.sensor-history-filters :is(input,select){font-size:13px}}
+
+.tts-volume {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 12px;
+  max-width: 24rem;
+  margin-bottom: 12px;
+  color: #5e6757;
+  font-size: 12px;
+}
+.tts-volume .tts-label { margin: 0; font-size: inherit; }
+.tts-volume input { width: 100%; min-width: 0; min-height: 44px; margin: 0; accent-color: #6d8440; }
+.tts-volume input:focus-visible { outline: 2px solid #6d8440; outline-offset: 2px; }
+.tts-volume output { text-align: end; font-variant-numeric: tabular-nums; }
