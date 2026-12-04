@@ -61,6 +61,11 @@
           <label class="tts-label" for="tts-text">ข้อความที่ต้องการให้อุปกรณ์พูด</label>
           <textarea id="tts-text" name="text" maxlength="2000" placeholder="พิมพ์ข้อความภาษาไทยที่ต้องการให้ลำโพงพูด…" required></textarea>
           <div class="tts-form-footer"><span class="tts-counter"><b id="tts-char-count">0</b> / 2000 ตัวอักษร</span><label class="tts-voice-label" for="tts-voice">เสียงพูด<select id="tts-voice" name="voice"><option value="th-TH-PremwadeeNeural">Premwadee · ผู้หญิง</option><option value="th-TH-NiwatNeural">Niwat · ผู้ชาย</option></select></label></div>
+          <div class="tts-volume">
+            <label class="tts-label" for="tts-volume">ความดัง</label>
+            <input id="tts-volume" name="volume" type="range" min="0" max="100" step="1" value="100" aria-valuetext="100%">
+            <output id="tts-volume-value" for="tts-volume" aria-hidden="true">100%</output>
+          </div>
           <div class="tts-submit-row"><span class="tts-status" id="tts-status" aria-live="polite">เสียงจะถูกส่งเข้าคิว รอ Gateway ดึงไปเล่น</span><button class="primary tts-submit" id="tts-submit" type="submit">สร้างเสียงและส่งเข้าคิว <span>→</span></button></div>
         </form>
       </article>
