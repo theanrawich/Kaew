@@ -89,10 +89,10 @@ bool beginMic() {
   if (i2s_driver_install(I2S_NUM_0, &config, 0, nullptr) != ESP_OK) return false;
   i2s_pin_config_t pins{};
   pins.mck_io_num = I2S_PIN_NO_CHANGE;
-  pins.bck_io_num = 7;
-  pins.ws_io_num = 8;
+  pins.bck_io_num = MIC_BCK_PIN;
+  pins.ws_io_num = MIC_WS_PIN;
   pins.data_out_num = I2S_PIN_NO_CHANGE;
-  pins.data_in_num = 6;
+  pins.data_in_num = MIC_DIN_PIN;
   if (i2s_set_pin(I2S_NUM_0, &pins) == ESP_OK) return true;
   i2s_driver_uninstall(I2S_NUM_0);
   return false;

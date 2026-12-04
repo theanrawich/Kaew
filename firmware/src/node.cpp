@@ -5,9 +5,6 @@
 
 namespace
 {
-  constexpr int TEMP_PIN = 6;
-  constexpr int TDS_PIN = KAEW_TDS_PIN;
-  constexpr int LEVEL_PIN = KAEW_LEVEL_PIN;
 
   constexpr float VREF = 3.3f; // แรงดันอ้างอิง ADC ของ ESP32-S3 (3.3V)
   constexpr int SCOUNT = 30;   // จำนวนตัวอย่างสำหรับ Median Filter
@@ -115,7 +112,7 @@ void loop()
   }
 
   // 3. อ่านค่าระดับน้ำ
-  const bool wet = LEVEL_PIN >= 0 && digitalRead(LEVEL_PIN) == KAEW_LEVEL_WET_STATE;
+  const bool wet = LEVEL_PIN >= 0 && digitalRead(LEVEL_PIN) == LEVEL_WET_STATE;
   const char *waterLevel = "unknown";
   if (LEVEL_PIN >= 0)
   {

@@ -24,8 +24,15 @@ inline bool validSensorValue(SensorKind sensor, float value) {
 }
 
 constexpr unsigned long sensorUartBaud = 115200;
-constexpr int sensorNodeTxPin = 17;
-constexpr int gatewayRxPin = 18;
+// Pins come from platformio.ini; defaults only for host-side tests.
+#ifndef UART_TX_PIN
+#define UART_TX_PIN 17
+#endif
+#ifndef UART_RX_PIN
+#define UART_RX_PIN 18
+#endif
+constexpr int sensorNodeTxPin = UART_TX_PIN;
+constexpr int gatewayRxPin = UART_RX_PIN;
 constexpr char sensorUartFormat[] = "K1,%c,%.3f\n";
 
 class SensorUartReader {

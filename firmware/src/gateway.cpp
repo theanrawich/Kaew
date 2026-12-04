@@ -158,7 +158,7 @@ void setup() {
   Serial1.setRxBufferSize(2048);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
   Serial.printf("Sensor UART RX on GPIO %d\n", gatewayRxPin);
-  scale.begin(5, 4);  // DT=GPIO5, SCK=GPIO4
+  scale.begin(HX711_DT_PIN, HX711_SCK_PIN);
   Serial.println("Keep the scale unloaded for tare");
 
   if (queuePartition.begin() && outbox.begin(newQueueSequenceSeed())) queueMutex = xSemaphoreCreateMutex();
