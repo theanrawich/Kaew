@@ -6,6 +6,9 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <freertos/semphr.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
@@ -45,6 +48,58 @@ QueuePartition queuePartition;
 SensorQueue outbox(queuePartition);
 SemaphoreHandle_t queueMutex = nullptr;
 SensorUartReader nodeInput;
+constexpr int displayWidth = 128;
+constexpr int displayHeight = 64;
+Adafruit_SSD1306 display(displayWidth, displayHeight, &Wire, -1);
+bool displayReady = false;
+uint32_t lastDisplayUpdateMs = 0;
+
+void updateDisplay() {
+  if (!displayReady || millis() - lastDisplayUpdateMs < 250) return;
+  lastDisplayUpdateMs = millis();
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println(F("KAEW GATEWAY"));
+  display.drawLine(0, 12, displayWidth - 1, 12, SSD1306_WHITE);
+  const time_t now = std::time(nullptr);
+  if (now >= 1700000000) {
+    struct tm localTime;
+    if (localtime_r(&now, &localTime)) {
+      char clockText[9];
+      std::strftime(clockText, sizeof(clockText), "%H:%M:%S", &localTime);
+      display.setTextSize(2);
+      display.setCursor(8, 24);
+      display.println(clockText);
+      char dateText[16];
+      std::strftime(dateText, sizeof(dateText), "%d/%m/%Y", &localTime);
+      display.setTextSize(1);
+      display.setCursor(34, 49);
+      display.println(dateText);
+    }
+  } else {
+    display.setCursor(8, 30);
+    display.println(F("Syncing time..."));
+  }
+  display.display();
+}
+
+void beginDisplay() {
+  Wire.begin(DISPLAY_SDA_PIN, DISPLAY_SCL_PIN);
+  displayReady = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  if (!displayReady) displayReady = display.begin(SSD1306_SWITCHCAPVCC, 0x3D);
+  if (!displayReady) {
+    Serial.println("OLED not detected at I2C address 0x3C or 0x3D");
+    return;
+  }
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println(F("KAEW GATEWAY"));
+  display.display();
+}
 
 uint64_t newQueueSequenceSeed() {
   uint64_t seed;
@@ -175,6 +230,7 @@ void uploadReadings(void*) {
 void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
   Serial.begin(115200);
+  beginDisplay();
   Serial1.setRxBufferSize(2048);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
   Serial.printf("Sensor UART RX on GPIO %d\n", gatewayRxPin);
@@ -198,5 +254,6 @@ void setup() {
 void loop() {
   readNodeUart();
   readTemperature();
+  updateDisplay();
   delay(1);
 }
