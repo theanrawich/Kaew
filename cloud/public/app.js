@@ -158,6 +158,19 @@ function render({ latest, latestBySensor = {}, count }) {
     const value = Number(latest.value).toLocaleString();
     showWeight('dash-value', value, latest.unit);
     $('dash-time').textContent = `รับข้อมูล ${formatTime(latest.timestamp)}`;
+  } else if (count === 0) {
+    showWeight('dash-value', '—', 'raw');
+    $('dash-time').textContent = 'รอข้อมูลจากเซนเซอร์';
+    const labels = { hx711: 'HX711', tds: 'TDS', temp: 'Temp', water: 'Water Level' };
+    for (const [key, card] of Object.entries(sensorCards)) {
+      $(card.name).textContent = 'รอข้อมูลจาก ' + labels[key];
+      $(card.time).textContent = 'ยังไม่ได้รับข้อมูล';
+      if (key === 'water') {
+        $(card.value).textContent = 'รอข้อมูล';
+        $(card.value).classList.remove('has-water', 'no-water');
+        $(card.value).classList.add('unknown');
+      } else showWeight(card.value, '—', card.unit);
+    }
   }
   for (const reading of [...Object.values(latestBySensor), latest].filter(Boolean)) {
     const key = identifySensor(reading);
@@ -176,6 +189,7 @@ const historyDateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle: 'short',
 let historyQuery;
 let historyCursor;
 let historyRequest;
+let historyEpoch = 0;
 let historyOpened = false;
 
 function localDateTime(date) {
@@ -187,6 +201,7 @@ async function loadSensorHistory(cursor) {
   historyRequest?.abort();
   const request = new AbortController();
   historyRequest = request;
+  const requestEpoch = historyEpoch;
   const query = new URLSearchParams(historyQuery);
   if (cursor) query.set('cursor', cursor);
   historyMore.disabled = true;
@@ -195,7 +210,7 @@ async function loadSensorHistory(cursor) {
     const response = await fetch('/api/sensors/history?' + query, { signal: request.signal });
     if (!response.ok) throw new Error('History request failed');
     const { readings, nextCursor } = await response.json();
-    if (request.signal.aborted) return;
+    if (request.signal.aborted || requestEpoch !== historyEpoch) return;
     if (!cursor) historyRows.replaceChildren();
     for (const reading of readings) {
       const row = historyRows.insertRow();
@@ -210,9 +225,9 @@ async function loadSensorHistory(cursor) {
       ? 'แสดง ' + historyRows.rows.length.toLocaleString() + ' รายการ'
       : 'ไม่มีข้อมูลในช่วงเวลาที่เลือก';
   } catch {
-    if (!request.signal.aborted) historyStatus.textContent = 'โหลดประวัติไม่ได้ กรุณาลองใหม่';
+    if (!request.signal.aborted && requestEpoch === historyEpoch) historyStatus.textContent = 'โหลดประวัติไม่ได้ กรุณาลองใหม่';
   } finally {
-    if (!request.signal.aborted) historyMore.disabled = false;
+    if (!request.signal.aborted && requestEpoch === historyEpoch) historyMore.disabled = false;
   }
 }
 
@@ -237,6 +252,32 @@ historyForm.addEventListener('submit', (event) => {
   searchSensorHistory();
 });
 historyMore.addEventListener('click', () => void loadSensorHistory(historyCursor));
+
+const managementDialog = $('data-management-dialog');
+$('open-data-management').addEventListener('click', () => { $('management-status').textContent = ''; $('management-token').value = ''; managementDialog.showModal(); });
+for (const id of ['close-data-management', 'cancel-data-management']) $(id).addEventListener('click', () => managementDialog.close());
+$('data-management-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('confirm-data-management');
+  const status = $('management-status');
+  button.disabled = true;
+  status.textContent = 'กำลังล้างข้อมูล…';
+  try {
+    const response = await fetch('/api/sensors/clear', { method: 'POST', headers: { Authorization: 'Bearer ' + $('management-token').value } });
+    if (!response.ok) throw new Error(response.status === 401 ? 'Token ไม่ถูกต้อง' : 'ล้างข้อมูลไม่สำเร็จ');
+    historyEpoch += 1;
+    historyRequest?.abort();
+    historyRequest = null;
+    historyCursor = null;
+    historyMore.hidden = true;
+    historyMore.disabled = false;
+    historyRows.replaceChildren();
+    historyStatus.textContent = 'ล้างข้อมูล Sensor แล้ว';
+    status.textContent = 'ล้างข้อมูลเรียบร้อยแล้ว';
+    $('management-token').value = '';
+  } catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; }
+});
 
 function openSensorHistory() {
   if (historyOpened) return;
@@ -347,16 +388,16 @@ waterButton.addEventListener('contextmenu', (event) => event.preventDefault());
 renderActuatorState();
 
 function navigate(view) {
-  const current = ['dashboard', 'sensor', 'actuator', 'voice', 'tts'].includes(view) ? view : 'dashboard';
+  const current = ['dashboard', 'sensor', 'actuator', 'voice', 'tts', 'management'].includes(view) ? view : 'dashboard';
   if (current !== 'actuator') stopActuator();
-  for (const page of ['dashboard', 'sensor', 'actuator', 'voice', 'tts']) $(`${page}-view`).classList.toggle('hidden', current !== page);
-  $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current[0].toUpperCase() + current.slice(1);
+  for (const page of ['dashboard', 'sensor', 'actuator', 'voice', 'tts', 'management']) $(`${page}-view`).classList.toggle('hidden', current !== page);
+  $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current === 'management' ? 'Data Management' : current[0].toUpperCase() + current.slice(1);
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === current));
   syncVoicePolling(current === 'voice');
   syncActuatorPolling(current === 'actuator');
   if (current === 'sensor') openSensorHistory();
 }
-document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', link.dataset.view === 'voice' || link.dataset.view === 'tts' || link.dataset.view === 'actuator' ? '/' + link.dataset.view : `/#${link.dataset.view}`); }));
+document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', ['voice', 'tts', 'actuator'].includes(link.dataset.view) ? '/' + link.dataset.view : `/#${link.dataset.view}`); }));
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => { navigate(button.dataset.go); history.replaceState(null, '', `/#${button.dataset.go}`); }));
-navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.pathname === '/actuator' ? 'actuator' : location.hash.slice(1));
-window.addEventListener('popstate', () => navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.pathname === '/actuator' ? 'actuator' : location.hash.slice(1)));
+navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.pathname === '/actuator' ? 'actuator' : location.pathname === '/management' ? 'management' : location.hash.slice(1));
+window.addEventListener('popstate', () => navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.pathname === '/actuator' ? 'actuator' : location.pathname === '/management' ? 'management' : location.hash.slice(1)));

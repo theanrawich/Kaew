@@ -24,6 +24,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
   let databaseOffline = false;
   let dropNextWriteResponse = false;
   let releaseWrite;
+  let holdWriteResponse;
   const rpc = httpServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (databaseOffline) { res.writeHead(503); res.end('{}'); return; }
@@ -34,6 +35,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
       const methods = {
         kaew_store_sensor_batch: [input.batch, input.render_received_at],
         kaew_sensor_snapshot: [input.include_history],
+        kaew_clear_sensor_data: [],
         kaew_sensor_history: [input.sensor_filter, input.from_time, input.to_time, input.before_time, input.before_ordinal, input.page_size],
       };
       assert.ok(Object.hasOwn(methods, name));
@@ -49,6 +51,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
         res.destroy();
         return;
       }
+      if (name === 'kaew_store_sensor_batch' && holdWriteResponse) await holdWriteResponse();
       res.end(JSON.stringify(rows[0].payload));
     } catch (error) {
       res.writeHead(error.code === '23505' ? 409 : 500);
@@ -200,6 +203,53 @@ test('sensor API persists authenticated batches, validates replays and reloads h
     const recovered = await readSnapshotEvent();
     assert.equal(recovered.count, payload.count + 1);
     assert.equal(recovered.latestBySensor.TDS.value, 88);
+
+    const delayed = { ...reading, id: 'gw1-172' };
+    let releaseResponse;
+    let markCommitted;
+    const responseHeld = new Promise((resolve) => { releaseResponse = resolve; });
+    const writeCommitted = new Promise((resolve) => { markCommitted = resolve; });
+    holdWriteResponse = () => {
+      markCommitted();
+      return responseHeld;
+    };
+    const delayedPost = post({ readings: [delayed] });
+
+    try {
+      await Promise.race([
+        writeCommitted,
+        delayedPost.then(() => assert.fail('The upload response must wait until the clear has committed')),
+      ]);
+      const clear = await fetch(endpoint + '/clear', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer test-gateway-token' },
+      });
+      assert.equal(clear.status, 200);
+      const cleared = await readSnapshotEvent();
+      assert.ok(cleared.revision > recovered.revision);
+      assert.equal(cleared.count, 0);
+      assert.equal(cleared.latest, null);
+
+      releaseResponse();
+      assert.equal((await delayedPost).status, 201);
+      assert.deepEqual(await readSnapshotEvent(), cleared);
+
+      const replayAfterClear = await post({ readings: [delayed] });
+      assert.equal(replayAfterClear.status, 201);
+      assert.deepEqual((await replayAfterClear.json()).acceptedIds, [delayed.id]);
+      assert.deepEqual(await readSnapshotEvent(), cleared);
+      assert.deepEqual((await snapshot()).history, []);
+
+      const fresh = { ...reading, id: 'gw1-173' };
+      assert.equal((await post({ readings: [fresh] })).status, 201);
+      const resumed = await readSnapshotEvent();
+      assert.equal(resumed.count, 1);
+      assert.ok(resumed.revision > cleared.revision);
+      assert.equal(resumed.latest.id, fresh.id);
+    } finally {
+      holdWriteResponse = undefined;
+      releaseResponse();
+    }
   } finally {
     await reader.cancel().catch(() => {});
   }

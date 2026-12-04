@@ -5,7 +5,7 @@ Render accepts Gateway batches at the existing HTTPS endpoint, writes them to Su
 ## Set up Supabase
 
 1. Create a Supabase project with **Enable Data API** and **Enable RLS on new tables automatically** selected. Clear **Grant API access to new tables automatically**.
-2. Apply the [history migration](migrations/20261204045359_kaew_sensor_history.sql) and then the [replay migration](migrations/20261204051506_return_snapshot_on_sensor_replay.sql) through the Supabase CLI or SQL Editor. The tables live in a private schema and only the service role can execute the three API functions. If the history migration is already applied, apply the replay migration to update the existing function.
+2. Before deploying the cloud app, apply any pending migrations in order: [history](migrations/20261204045359_kaew_sensor_history.sql), [replay](migrations/20261204051506_return_snapshot_on_sensor_replay.sql), [clear](migrations/20261204070000_clear_sensor_data.sql), and [clear revisions and replay protection](migrations/20261204090000_sensor_clear_replay_revision.sql). The cloud app uses the snapshot revision to keep live values consistent after a clear. The tables live in a private schema, and only the service role can execute the sensor API functions.
 3. Copy the Project URL and create a backend-only secret API key from the Supabase dashboard.
 
 ## Configure Render and the Gateway
