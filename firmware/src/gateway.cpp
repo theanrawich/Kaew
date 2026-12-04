@@ -123,6 +123,7 @@ void beginDisplay() {
     Serial.println("OLED not detected at I2C address 0x3C or 0x3D");
     return;
   }
+  display.setRotation(2); // Rotate 180 degrees to match the OLED mounting.
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
   display.setTextSize(1);
