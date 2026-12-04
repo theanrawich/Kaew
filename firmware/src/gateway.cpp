@@ -7,6 +7,7 @@
 #include <esp_system.h>
 #include <freertos/semphr.h>
 
+#include "drink_reminder.h"
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
@@ -23,6 +24,20 @@
 #endif
 #ifndef USE_DISPLAY
 #define USE_DISPLAY 1
+#endif
+
+// Reminder settings come from platformio.ini.
+#ifndef COUNTDOWN_SEC
+#define COUNTDOWN_SEC 1200  // 20 minutes
+#endif
+#ifndef DISPLAY_ROTATE_SEC
+#define DISPLAY_ROTATE_SEC 10  // seconds each of countdown / clock stays on screen
+#endif
+#ifndef CUP_WEIGHT_G
+#define CUP_WEIGHT_G 200
+#endif
+#ifndef CUP_TOLERANCE_G
+#define CUP_TOLERANCE_G 30
 #endif
 
 #if USE_DISPLAY
@@ -63,48 +78,80 @@ QueuePartition queuePartition;
 SensorQueue outbox(queuePartition);
 SemaphoreHandle_t queueMutex = nullptr;
 SensorUartReader nodeInput;
+DrinkReminder reminder(COUNTDOWN_SEC * 1000UL, CUP_WEIGHT_G, CUP_TOLERANCE_G);
 #if USE_DISPLAY
 constexpr int displayWidth = 128;
 constexpr int displayHeight = 64;
 Adafruit_SSD1306 display(displayWidth, displayHeight, &Wire, -1);
 bool displayReady = false;
-time_t lastDisplayedSecond = 0;
-bool syncingMessageDisplayed = false;
+uint64_t lastDisplayKey = UINT64_MAX;  // Never equals a real key, so the first frame always draws.
 // After setup, the display task is the only task that accesses Wire.
+
+void drawClock(time_t now) {
+  struct tm localTime;
+  if (now < 1700000000 || !localtime_r(&now, &localTime)) {
+    display.setCursor(8, 30);
+    display.println(F("Syncing time..."));
+    return;
+  }
+  char clockText[9];
+  std::strftime(clockText, sizeof(clockText), "%H:%M:%S", &localTime);
+  display.setTextSize(2);
+  display.setCursor(8, 24);
+  display.println(clockText);
+  char dateText[16];
+  std::strftime(dateText, sizeof(dateText), "%d/%m/%Y", &localTime);
+  display.setTextSize(1);
+  display.setCursor(34, 49);
+  display.println(dateText);
+}
 
 void updateDisplay() {
   if (!displayReady) return;
+  const uint32_t nowMs = millis();
   const time_t now = std::time(nullptr);
-  if (now < 1700000000) {
-    if (syncingMessageDisplayed) return;
-    syncingMessageDisplayed = true;
-  } else {
-    if (now == lastDisplayedSecond) return;
-    lastDisplayedSecond = now;
-  }
+  const ReminderState state = reminder.state();
+  const uint32_t remainingSec = (reminder.remainingMs(nowMs) + 999) / 1000;
+  const bool synced = now >= 1700000000;
+
+  // Counting alternates countdown / clock every DISPLAY_ROTATE_SEC, starting with the countdown.
+  const uint32_t rotateMs = DISPLAY_ROTATE_SEC * 1000UL;
+  const bool showCountdown =
+      state == ReminderState::Counting && ((nowMs - reminder.startedMs()) / rotateMs) % 2 == 0;
+
+  // Redraw only when something visible changes.
+  uint64_t key = static_cast<uint64_t>(state) << 60 | static_cast<uint64_t>(showCountdown) << 56;
+  key |= showCountdown ? remainingSec : (synced ? static_cast<uint64_t>(now) : 0);
+  if (state == ReminderState::Alarm) key |= static_cast<uint64_t>((nowMs / 500) & 1) << 55;  // blink
+  if (key == lastDisplayKey) return;
+  lastDisplayKey = key;
+
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
   display.setTextSize(1);
   display.setCursor(0, 0);
-  display.println(F("KAEW GATEWAY"));
+  switch (state) {
+    case ReminderState::Idle: display.println(F("PLACE CUP ON SCALE")); break;
+    case ReminderState::Counting: display.println(showCountdown ? F("COUNTDOWN") : F("KAEW GATEWAY")); break;
+    case ReminderState::Alarm: display.println(F("TIME'S UP!")); break;
+  }
   display.drawLine(0, 12, displayWidth - 1, 12, SSD1306_WHITE);
-  if (now >= 1700000000) {
-    struct tm localTime;
-    if (localtime_r(&now, &localTime)) {
-      char clockText[9];
-      std::strftime(clockText, sizeof(clockText), "%H:%M:%S", &localTime);
+
+  if (state == ReminderState::Alarm) {
+    if ((nowMs / 500) & 1) {
       display.setTextSize(2);
-      display.setCursor(8, 24);
-      display.println(clockText);
-      char dateText[16];
-      std::strftime(dateText, sizeof(dateText), "%d/%m/%Y", &localTime);
-      display.setTextSize(1);
-      display.setCursor(34, 49);
-      display.println(dateText);
+      display.setCursor(16, 28);
+      display.println(F("LIFT CUP"));
     }
+  } else if (showCountdown) {
+    char countdownText[8];
+    snprintf(countdownText, sizeof(countdownText), "%02u:%02u", static_cast<unsigned>(remainingSec / 60),
+             static_cast<unsigned>(remainingSec % 60));
+    display.setTextSize(3);
+    display.setCursor(19, 26);
+    display.println(countdownText);
   } else {
-    display.setCursor(8, 30);
-    display.println(F("Syncing time..."));
+    drawClock(now);
   }
   display.display();
 }
@@ -192,6 +239,7 @@ void readNodeUart() {
         handleTdsVoltage(value);
         continue;
       }
+      if (sensor == SensorKind::Weight) reminder.onWeight(value, millis());
       enqueue(sensor, value);
       Serial.printf("Node UART | %s = %.3f\n", labelFor(sensor).name, value);
     }
@@ -222,6 +270,21 @@ void readTemperature() {
   temperatureRequestedAt = now;
   temperaturePending = true;
 #endif
+}
+
+// Advances the countdown and keeps the alarm sound in step with the reminder state.
+void updateReminder() {
+  static ReminderState lastState = ReminderState::Idle;
+  reminder.tick(millis());
+  const ReminderState state = reminder.state();
+  if (state == lastState) return;
+  lastState = state;
+  setSpeakerAlarm(state == ReminderState::Alarm);
+  switch (state) {
+    case ReminderState::Idle: Serial.println("Reminder | cup lifted: idle"); break;
+    case ReminderState::Counting: Serial.printf("Reminder | cup placed: counting %d s\n", COUNTDOWN_SEC); break;
+    case ReminderState::Alarm: Serial.println("Reminder | time's up: alarm on"); break;
+  }
 }
 
 #if __has_include("gateway_wifi.h")
@@ -308,6 +371,7 @@ void setup() {
 
 void loop() {
   readNodeUart();
+  updateReminder();
   readTemperature();
   delay(1);
 }
