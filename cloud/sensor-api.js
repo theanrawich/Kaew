@@ -171,6 +171,19 @@ export function createSensorApi({ send, readBody, authorizeDevice }) {
     }
   }
 
+  async function clear(req, res) {
+    if (!authorizeDevice(req, res)) return;
+    try {
+      const snapshot = await rpc('kaew_clear_sensor_data', {});
+      current = dashboardSnapshot(snapshot);
+      const message = event();
+      for (const stream of streams) stream.write(message);
+      return send(res, 200, { cleared: true });
+    } catch {
+      return unavailable(res);
+    }
+  }
+
   async function openStream(res) {
     try {
       updateSnapshot(await rpc('kaew_sensor_snapshot', { include_history: false }));
@@ -194,5 +207,5 @@ export function createSensorApi({ send, readBody, authorizeDevice }) {
     res.write(event());
   }
 
-  return { receive, getSnapshot, getHistory, openStream };
+  return { receive, getSnapshot, getHistory, clear, openStream };
 }

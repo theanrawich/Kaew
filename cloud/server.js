@@ -246,6 +246,7 @@ http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/sensors' && req.method === 'GET') return sensorApi.getSnapshot(res);
   if (url.pathname === '/api/sensors' && req.method === 'POST') return sensorApi.receive(req, res);
+  if (url.pathname === '/api/sensors/clear' && req.method === 'POST') return sensorApi.clear(req, res);
   if (url.pathname === '/api/sensors/history' && req.method === 'GET') return sensorApi.getHistory(res, url.searchParams);
   const path = url.pathname === '/' || url.pathname === '/voice' || url.pathname === '/tts' ? '/index.html' : url.pathname;
   if (path.includes('..')) return send(res, 400, { error: 'Bad path' });
