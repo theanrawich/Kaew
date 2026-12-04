@@ -10,6 +10,7 @@ enum class SensorKind : uint32_t {
   Temperature = 'C',
   WaterLevel = 'L',
   Weight = 'W',
+  TdsVoltage = 'V',  // node -> gateway only; the gateway converts it to Tds ppm
 };
 
 inline bool validSensorValue(SensorKind sensor, float value) {
@@ -19,6 +20,7 @@ inline bool validSensorValue(SensorKind sensor, float value) {
     case SensorKind::Temperature: return value >= -55 && value <= 125;
     case SensorKind::WaterLevel: return value == 0 || value == 1;
     case SensorKind::Weight: return true;
+    case SensorKind::TdsVoltage: return value >= 0 && value <= 3.6f;
   }
   return false;
 }
@@ -55,7 +57,7 @@ public:
     const auto kind = static_cast<SensorKind>(line[3]);
     char* end = nullptr;
     const float parsed = std::strtof(line + 5, &end);
-    if (end == line + 5 || *end != '\0' || kind == SensorKind::Weight ||
+    if (end == line + 5 || *end != '\0' || kind == SensorKind::Temperature ||
         !validSensorValue(kind, parsed)) return false;
     sensor = kind;
     value = parsed;

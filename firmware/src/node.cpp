@@ -1,6 +1,5 @@
 #include <Arduino.h>
-#include <DallasTemperature.h>
-#include <OneWire.h>
+#include <HX711.h>
 #include "sensor_uart.h"
 
 namespace
@@ -9,8 +8,37 @@ namespace
   constexpr float VREF = 3.3f; // แรงดันอ้างอิง ADC ของ ESP32-S3 (3.3V)
   constexpr int SCOUNT = 30;   // จำนวนตัวอย่างสำหรับ Median Filter
 
-  OneWire oneWire(TEMP_PIN);
-  DallasTemperature temperature(&oneWire);
+  HX711 scale;
+  constexpr float calibrationFactor = 735.7f;
+  constexpr int tareSamples = 8;
+  constexpr uint32_t tareTimeoutMs = 5000;
+  bool tared = false;
+
+  void tareScale()
+  {
+    long long total = 0;
+    int taken = 0;
+    const uint32_t started = millis();
+    while (taken < tareSamples && millis() - started < tareTimeoutMs)
+    {
+      if (scale.is_ready())
+      {
+        total += scale.read();
+        ++taken;
+      }
+      delay(1);
+    }
+    if (taken == tareSamples)
+    {
+      scale.set_offset(static_cast<long>(total / tareSamples));
+      tared = true;
+      Serial.println("tare complete");
+    }
+    else
+    {
+      Serial.println("HX711 not ready: weight disabled");
+    }
+  }
 
   int getMedianNum(const int bArray[], int iFilterLen)
   {
@@ -38,7 +66,8 @@ namespace
     return (bTab[iFilterLen / 2] + bTab[iFilterLen / 2 - 1]) / 2;
   }
 
-  float readTdsPpm(int pin, float waterTempC, float *outVoltage = nullptr)
+  // อ่านแรงดันเฉลี่ย (Median Filter) ส่วนการชดเชยอุณหภูมิและแปลงเป็น ppm ทำที่ gateway
+  float readTdsVoltage(int pin)
   {
     int analogBuffer[SCOUNT];
     for (int i = 0; i < SCOUNT; i++)
@@ -48,20 +77,7 @@ namespace
     }
 
     // แปลงค่า ADC 12-bit (0-4095) เป็นแรงดัน (Volt)
-    const float averageVoltage = getMedianNum(analogBuffer, SCOUNT) * VREF / 4096.0f;
-    if (outVoltage != nullptr)
-    {
-      *outVoltage = averageVoltage;
-    }
-
-    // ชดเชยค่าตามอุณหภูมิน้ำจริง (อ้างอิงที่ 25°C)
-    const float compensationCoefficient = 1.0f + 0.02f * (waterTempC - 25.0f);
-    const float compensationVoltage = averageVoltage / compensationCoefficient;
-
-    // แปลงแรงดันเป็นค่า TDS (ppm)
-    float tdsValue = (133.42f * compensationVoltage * compensationVoltage * compensationVoltage - 255.86f * compensationVoltage * compensationVoltage + 857.39f * compensationVoltage) * 0.5f;
-
-    return tdsValue < 0.0f ? 0.0f : tdsValue;
+    return getMedianNum(analogBuffer, SCOUNT) * VREF / 4096.0f;
   }
 } // namespace
 
@@ -69,7 +85,9 @@ void setup()
 {
   Serial.begin(115200);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, -1, sensorNodeTxPin);
-  temperature.begin();
+  scale.begin(HX711_DT_PIN, HX711_SCK_PIN);
+  Serial.println("Keep the scale unloaded for tare");
+  tareScale();
   analogReadResolution(12);
 
   if (TDS_PIN >= 0)
@@ -89,29 +107,14 @@ void loop()
 {
   const uint32_t started = millis();
 
-  // 1. อ่านค่าอุณหภูมิน้ำจาก DS18B20
-  temperature.requestTemperatures();
-  const float tempC = temperature.getTempCByIndex(0);
-
-  char tempText[12] = "unknown";
-  const bool validTemperature = tempC >= -55.0f && tempC <= 125.0f;
-  if (validTemperature)
-  {
-    snprintf(tempText, sizeof tempText, "%.2f", tempC);
-  }
-
-  // 2. อ่านค่า TDS และคำนวณเป็น ppm (ใช้อุณหภูมิจริงถ้าเซ็นเซอร์ปกติ)
-  char tdsText[12] = "unknown";
-  float tdsVoltage = 0.0f;
-  float tdsPpm = -1.0f;
+  // 1. อ่านแรงดันจากหัววัด TDS
+  float tdsVoltage = -1.0f;
   if (TDS_PIN >= 0)
   {
-    const float compensationTemp = validTemperature ? tempC : 25.0f;
-    tdsPpm = readTdsPpm(TDS_PIN, compensationTemp, &tdsVoltage);
-    snprintf(tdsText, sizeof tdsText, "%.1f", tdsPpm);
+    tdsVoltage = readTdsVoltage(TDS_PIN);
   }
 
-  // 3. อ่านค่าระดับน้ำ
+  // 2. อ่านค่าระดับน้ำ
   const bool wet = LEVEL_PIN >= 0 && digitalRead(LEVEL_PIN) == LEVEL_WET_STATE;
   const char *waterLevel = "unknown";
   if (LEVEL_PIN >= 0)
@@ -119,13 +122,22 @@ void loop()
     waterLevel = wet ? "wet" : "dry";
   }
 
-  Serial.printf("temp_c=%s tds_v=%.2f tds_ppm=%s water_level=%s\n",
-                tempText, tdsVoltage, tdsText, waterLevel);
+  // 3. อ่านน้ำหนักจาก HX711
+  bool validWeight = false;
+  float grams = 0.0f;
+  if (tared && scale.is_ready())
+  {
+    grams = (scale.read() - scale.get_offset()) / calibrationFactor;
+    validWeight = validSensorValue(SensorKind::Weight, grams);
+  }
 
-  if (validSensorValue(SensorKind::Tds, tdsPpm))
-    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Tds), tdsPpm);
-  if (validTemperature)
-    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Temperature), tempC);
+  Serial.printf("tds_v=%.3f water_level=%s weight_g=%.2f\n",
+                tdsVoltage, waterLevel, validWeight ? grams : NAN);
+
+  if (validSensorValue(SensorKind::TdsVoltage, tdsVoltage))
+    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::TdsVoltage), tdsVoltage);
+  if (validWeight)
+    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Weight), grams);
   if (LEVEL_PIN >= 0)
     Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), wet ? 1.0 : 0.0);
 

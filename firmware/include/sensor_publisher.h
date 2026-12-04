@@ -13,6 +13,7 @@ inline SensorLabel labelFor(SensorKind sensor) {
     case SensorKind::Temperature: return {"temperature", "°C"};
     case SensorKind::WaterLevel: return {"water_level", ""};
     case SensorKind::Weight: return {"hx711", "g"};
+    case SensorKind::TdsVoltage: return {"tds_voltage", "V"};
   }
   return {"", ""};
 }

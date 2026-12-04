@@ -1,7 +1,9 @@
 #include "sensor_queue.h"
 #include "sensor_uart.h"
+#include "tds.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -221,6 +223,24 @@ void parsesCompleteUartFramesAndResynchronizes() {
   }
   assert(parser.push('\n', kind, value));
   assert(kind == SensorKind::WaterLevel && value == 1);
+  for (char byte : "K1,W,12.500\n") {
+    if (byte != '\0') parser.push(byte, kind, value);
+  }
+  assert(kind == SensorKind::Weight && value == 12.5f);
+  for (char byte : "K1,V,1.250\n") {
+    if (byte != '\0') parser.push(byte, kind, value);
+  }
+  assert(kind == SensorKind::TdsVoltage && value == 1.25f);
+  kind = SensorKind::Tds;
+  for (char byte : "K1,C,25.000\n") {
+    if (byte != '\0') assert(!parser.push(byte, kind, value));  // temperature is read locally by the gateway
+  }
+}
+
+void convertsTdsVoltageWithGatewayTemperature() {
+  assert(std::fabs(tdsPpmFromVoltage(1.0f, 25.0f) - 367.475f) < 0.01f);
+  assert(tdsPpmFromVoltage(1.0f, 35.0f) < tdsPpmFromVoltage(1.0f, 25.0f));
+  assert(tdsPpmFromVoltage(0.0f, 25.0f) == 0.0f);
 }
 
 int main() {
@@ -232,4 +252,5 @@ int main() {
   resumesAConfirmedBatchIfRestartInterruptsFlashAcknowledgements();
   recoversTenMinutesOfReadingsBeforeReplay();
   parsesCompleteUartFramesAndResynchronizes();
+  convertsTdsVoltageWithGatewayTemperature();
 }

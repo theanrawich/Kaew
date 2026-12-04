@@ -1,5 +1,6 @@
 #include <Arduino.h>
-#include <HX711.h>
+#include <DallasTemperature.h>
+#include <OneWire.h>
 #include <ctime>
 #include <bootloader_random.h>
 #include <esp_partition.h>
@@ -9,6 +10,7 @@
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
+#include "tds.h"
 #include "task_priorities.h"
 
 namespace {
@@ -54,13 +56,17 @@ uint64_t newQueueSequenceSeed() {
   return seed | (uint64_t{1} << 62);
 }
 
-HX711 scale;
-constexpr float calibrationFactor = 735.7f;
-constexpr int tareSamples = 8;
-constexpr uint32_t weightIntervalMs = 500;
-int tareCount = 0;
-int64_t tareTotal = 0;
-uint32_t lastWeightCheck = 0;
+OneWire oneWire(TEMP_PIN);
+DallasTemperature temperature(&oneWire);
+constexpr uint32_t temperatureIntervalMs = 1000;
+constexpr uint32_t temperatureConversionMs = 750;  // DS18B20 12-bit conversion time
+uint32_t temperatureRequestedAt = 0;
+bool temperaturePending = false;
+constexpr uint32_t temperatureMaxAgeMs = 10000;  // older than this, TDS falls back to 25 C
+constexpr float defaultWaterTempC = 25.0f;
+float lastTemperatureC = defaultWaterTempC;
+uint32_t lastTemperatureAt = 0;
+bool haveTemperature = false;
 
 void enqueue(SensorKind sensor, float value) {
   if (!queueMutex) return;
@@ -75,41 +81,55 @@ void enqueue(SensorKind sensor, float value) {
   }
 }
 
+// The node sends the raw probe voltage; compensate it with the gateway's own water temperature.
+void handleTdsVoltage(float voltage) {
+  const bool fresh = haveTemperature && millis() - lastTemperatureAt <= temperatureMaxAgeMs;
+  const float waterTempC = fresh ? lastTemperatureC : defaultWaterTempC;
+  const float ppm = tdsPpmFromVoltage(voltage, waterTempC);
+  if (!validSensorValue(SensorKind::Tds, ppm)) return;
+  enqueue(SensorKind::Tds, ppm);
+  Serial.printf("Node UART | tds_v = %.3f V @ %.1f C (%s) -> %.1f ppm\n", voltage, waterTempC,
+                fresh ? "measured" : "default", ppm);
+}
+
 void readNodeUart() {
-  // Limit each pass so a noisy UART can't starve the local scale.
+  // Limit each pass so a noisy UART can't starve the local temperature sensor.
   for (int i = 0; i < 256 && Serial1.available(); ++i) {
     SensorKind sensor;
     float value;
     if (nodeInput.push(static_cast<char>(Serial1.read()), sensor, value)) {
+      if (sensor == SensorKind::TdsVoltage) {
+        handleTdsVoltage(value);
+        continue;
+      }
       enqueue(sensor, value);
       Serial.printf("Node UART | %s = %.3f\n", labelFor(sensor).name, value);
     }
   }
 }
 
-void readScale() {
+// Non-blocking: request a conversion, then collect it once the sensor has finished.
+void readTemperature() {
   const uint32_t now = millis();
-  if (tareCount < tareSamples && scale.is_ready()) {
-    tareTotal += scale.read();
-    if (++tareCount == tareSamples) {
-      scale.set_offset(tareTotal / tareSamples);
-      Serial.println("tare complete");
+  if (temperaturePending) {
+    if (now - temperatureRequestedAt < temperatureConversionMs) return;
+    temperaturePending = false;
+    const float celsius = temperature.getTempCByIndex(0);
+    if (validSensorValue(SensorKind::Temperature, celsius)) {
+      lastTemperatureC = celsius;
+      lastTemperatureAt = now;
+      haveTemperature = true;
+      enqueue(SensorKind::Temperature, celsius);
+      Serial.printf("Temperature | %.2f C\n", celsius);
+    } else {
+      Serial.println("DS18B20 not ready");
     }
     return;
   }
-
-  if (now - lastWeightCheck < weightIntervalMs) return;
-  lastWeightCheck = now;
-  if (!scale.is_ready()) {
-    Serial.println("HX711 not ready");
-    return;
-  }
-  if (tareCount < tareSamples) return;
-
-  const long raw = scale.read();
-  const float grams = (raw - scale.get_offset()) / calibrationFactor;
-  enqueue(SensorKind::Weight, grams);
-  Serial.printf("Raw    | %ld\nWeight | %.2f g\n\n", raw, grams);
+  if (now - temperatureRequestedAt < temperatureIntervalMs) return;
+  temperature.requestTemperatures();
+  temperatureRequestedAt = now;
+  temperaturePending = true;
 }
 
 #if __has_include("gateway_wifi.h")
@@ -158,8 +178,8 @@ void setup() {
   Serial1.setRxBufferSize(2048);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
   Serial.printf("Sensor UART RX on GPIO %d\n", gatewayRxPin);
-  scale.begin(HX711_DT_PIN, HX711_SCK_PIN);
-  Serial.println("Keep the scale unloaded for tare");
+  temperature.begin();
+  temperature.setWaitForConversion(false);
 
   if (queuePartition.begin() && outbox.begin(newQueueSequenceSeed())) queueMutex = xSemaphoreCreateMutex();
   if (!queueMutex) Serial.println("Sensor Flash queue unavailable: check partition table");
@@ -177,6 +197,6 @@ void setup() {
 
 void loop() {
   readNodeUart();
-  readScale();
+  readTemperature();
   delay(1);
 }
