@@ -14,3 +14,7 @@ services:
         sync: false
       - key: SUPABASE_SECRET_KEY
         sync: false
+      - key: KAEW_TELEGRAM_TOKEN
+        sync: false
+      - key: KAEW_TELEGRAM_CHAT_ID
+        sync: false

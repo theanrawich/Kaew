@@ -5,6 +5,7 @@
 #include <bootloader_random.h>
 #include <esp_partition.h>
 #include <esp_system.h>
+#include <freertos/queue.h>
 #include <freertos/semphr.h>
 
 #include "drink_reminder.h"
@@ -272,6 +273,55 @@ void readTemperature() {
 #endif
 }
 
+#if __has_include("gateway_wifi.h")
+struct ReminderEvent {
+  uint64_t sequence;
+  uint32_t raisedAt;
+};
+
+QueueHandle_t reminderEvents = nullptr;
+
+void queueDrinkReminder() {
+  if (!reminderEvents) return;
+  uint64_t sequence;
+  esp_fill_random(&sequence, sizeof(sequence));
+  const ReminderEvent event{sequence | 1, millis()};
+  if (xQueueSend(reminderEvents, &event, 0) != pdPASS) {
+    Serial.println("Telegram reminder queue full");
+  }
+}
+
+// Keep an event through brief outages, then discard it once it is too old to be useful.
+void uploadDrinkReminder() {
+  constexpr uint32_t reminderLifetimeMs = 120000;
+  static bool retryPending = false;
+  static uint32_t lastAttempt = 0;
+
+  ReminderEvent event;
+  if (!reminderEvents || xQueuePeek(reminderEvents, &event, 0) != pdPASS) return;
+
+  const uint32_t now = millis();
+  if (now - event.raisedAt >= reminderLifetimeMs) {
+    xQueueReceive(reminderEvents, &event, 0);
+    retryPending = false;
+    Serial.println("Telegram reminder expired before delivery");
+    return;
+  }
+  if (!cloudUploadReady() || (retryPending && now - lastAttempt < uploadRetryMs)) return;
+
+  const int status = publishDrinkReminder(event.sequence);
+  if (status == 204) {
+    xQueueReceive(reminderEvents, &event, 0);
+    retryPending = false;
+    Serial.println("Telegram reminder delivered");
+  } else {
+    lastAttempt = millis();
+    retryPending = true;
+    Serial.printf("Telegram reminder not delivered (HTTP %d); retrying\n", status);
+  }
+}
+#endif
+
 // Advances the countdown and keeps the alarm sound in step with the reminder state.
 void updateReminder() {
   static ReminderState lastState = ReminderState::Idle;
@@ -283,7 +333,12 @@ void updateReminder() {
   switch (state) {
     case ReminderState::Idle: Serial.println("Reminder | cup lifted: idle"); break;
     case ReminderState::Counting: Serial.printf("Reminder | cup placed: counting %d s\n", COUNTDOWN_SEC); break;
-    case ReminderState::Alarm: Serial.println("Reminder | time's up: alarm on"); break;
+    case ReminderState::Alarm:
+      Serial.println("Reminder | time's up: alarm on");
+#if __has_include("gateway_wifi.h")
+      queueDrinkReminder();
+#endif
+      break;
   }
 }
 
@@ -292,7 +347,8 @@ void uploadReadings(void*) {
   constexpr uint32_t sensorBatchIntervalMs = 1000;
   SensorReading batch[sensorBatchLimit];
   for (;;) {
-    if (!sensorUploadReady()) {
+    uploadDrinkReminder();
+    if (!queueMutex || !sensorUploadReady()) {
       delay(100);
       continue;
     }
@@ -351,8 +407,15 @@ void setup() {
 
 #if __has_include("gateway_wifi.h")
   beginSensorPublisher();
-  if (queueMutex && xTaskCreate(uploadReadings, "kaew-upload", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
-    Serial.println("Could not start sensor upload task; readings will remain queued");
+  if (sensorDeviceToken[0]) {
+    reminderEvents = xQueueCreate(4, sizeof(ReminderEvent));
+    if (!reminderEvents) Serial.println("Could not create Telegram reminder queue");
+  }
+  if ((queueMutex || reminderEvents) &&
+      xTaskCreate(uploadReadings, "kaew-upload", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
+    if (reminderEvents) vQueueDelete(reminderEvents);
+    reminderEvents = nullptr;
+    Serial.println("Could not start cloud upload task");
   }
 #if USE_MIC
   if (!startMicrophoneCapture()) Serial.println("Voice unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");

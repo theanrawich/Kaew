@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createSensorApi } from './sensor-api.js';
+import { createReminderApi } from './reminder-api.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -91,6 +92,13 @@ function authorizeActuatorControl(req, res) {
 }
 
 const sensorApi = createSensorApi({ send, readBody, authorizeDevice });
+const receiveReminder = createReminderApi({
+  token: process.env.KAEW_TELEGRAM_TOKEN?.trim(),
+  chatId: process.env.KAEW_TELEGRAM_CHAT_ID?.trim(),
+  send,
+  readBody,
+  authorizeDevice,
+});
 
 async function transcribeTyphoon(wav) {
   const form = new FormData();
@@ -169,6 +177,7 @@ http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }); return res.end(); }
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (url.pathname === '/api/sensors/events' && req.method === 'GET') return sensorApi.openStream(res);
+  if (url.pathname === '/api/reminders/drink' && req.method === 'POST') return receiveReminder(req, res);
   if (url.pathname === '/api/tts' && req.method === 'POST') {
     let raw;
     try { raw = await readBody(req, 16 * 1024); }
