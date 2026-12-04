@@ -1,0 +1,32 @@
+# สถานะ Requirements (Final Project)
+
+Snapshot วันที่ 2026-12-04 จากการอ่านโค้ดบน `rewrite-from-scratch` (commit `07e686d`) เทียบกับ Project Description ยังไม่ได้ build หรือรันบนฮาร์ดแวร์จริง
+
+## Minimum requirements (ขาดข้อละ −2)
+
+| ข้อ | สถานะ | หลักฐานในโค้ด |
+|---|---|---|
+| M1 เซ็นเซอร์ ≥5 ชนิด (node ≥2, gateway ≥2) | ผ่าน | node มี DS18B20, TDS, water level ส่วน gateway มี HX711 (น้ำหนัก) และไมค์ INMP441 |
+| M2 actuator ≥1 | **ไม่ผ่าน** | ไม่พบ pump, servo หรือ relay ใน firmware ลำโพง/TTS ไม่นับเป็น actuator |
+| M3 node → gateway | ผ่าน | ส่งผ่าน UART ด้วยรูปแบบ `K1,<kind>,<value>` |
+| M4 AI ที่ควบคุม actuator หรือตัดสินใจ | **ยังไม่ครบ** | มี AI คือ Typhoon ASR แปลงเสียงเป็นข้อความ แต่ผลลัพธ์ไม่ได้ไปควบคุมอะไร และ gateway ไม่ได้ดึงเสียง TTS มาเล่น |
+| M5 cloud + dashboard | ผ่าน | Supabase เก็บข้อมูลดิบ มี dashboard บน Render |
+| M6 notification | **ไม่ผ่าน** | ไม่พบ LINE, Telegram, Discord หรืออีเมลในโค้ด |
+| M7 safety | ไม่เห็นปัญหา | ไม่มีไฟ 220V หรือชิ้นส่วนที่เคลื่อนไหว |
+| M8 Git สาธารณะ | ผ่าน | ผู้ commit มี 4 คน (Theanrawich, TanakritOnjinda, nat06-dot และอีกอีเมลหนึ่งของ Theanrawich) ต้องเช็กว่าครบทุกคนในกลุ่ม |
+
+## Embedded Engineering Depth (เต็ม 10) ประเมินได้ราว 6
+
+แต่ละข้อ 2 คะแนน (1 คะแนนถ้าทำได้บางส่วนหรืออธิบายไม่ครบ) รวมสูงสุด 10
+
+| ข้อ | คะแนนที่คาด | หลักฐาน / เหตุผล |
+|---|---|---|
+| E1 RTOS multitasking | 2 | มี 3 task (`kaew-upload`, `kaew-mic`, `stt_upload`) ใช้ queue กับ mutex ตั้ง priority ตามความเร่งด่วน mic 3 > loop 2 > upload 1 พร้อมเหตุผลใน `firmware/include/task_priorities.h` (แก้เมื่อ 2026-12-04 build ผ่านแต่ยังไม่ได้ลองบนบอร์ดจริง) |
+| E2 Interrupt-driven I/O | 0 | ไม่พบ ISR |
+| E3 Low power | 0 | ไม่พบ deep/light sleep หรือการวัดกระแส |
+| E4 Reliable communication | 2 | ack และ retry พร้อมคิวใน Flash ที่ส่งซ้ำได้ตอนเน็ตหลุด (`sensor_queue.h`, `sensor_publisher.h`) มีเทสต์ใน `firmware/test/m3_firmware_test.cpp` |
+| E5 Security | 2 | HTTPS พร้อมปักใบรับรอง CA และ Bearer token ไม่มี secret ใน repo (`gateway_wifi.h` ถูก gitignore) |
+| E6 OTA update | 0 | ไม่พบ |
+| E7 On-device AI | 0 | ไม่พบ |
+| E8 Low-level driver / mesh | 0 | UART point-to-point แบบ M3 ไม่นับ |
+| **รวม** | **≈ 6 / 10** | |
