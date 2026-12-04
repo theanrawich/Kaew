@@ -13,6 +13,14 @@
 #include "tds.h"
 #include "task_priorities.h"
 
+// On/off switches come from platformio.ini; a device left out defaults to on.
+#ifndef USE_TEMP
+#define USE_TEMP 1
+#endif
+#ifndef USE_MIC
+#define USE_MIC 1
+#endif
+
 namespace {
 
 class QueuePartition : public SensorQueueStorage {
@@ -56,8 +64,10 @@ uint64_t newQueueSequenceSeed() {
   return seed | (uint64_t{1} << 62);
 }
 
+#if USE_TEMP
 OneWire oneWire(TEMP_PIN);
 DallasTemperature temperature(&oneWire);
+#endif
 constexpr uint32_t temperatureIntervalMs = 1000;
 constexpr uint32_t temperatureConversionMs = 750;  // DS18B20 12-bit conversion time
 uint32_t temperatureRequestedAt = 0;
@@ -110,6 +120,7 @@ void readNodeUart() {
 
 // Non-blocking: request a conversion, then collect it once the sensor has finished.
 void readTemperature() {
+#if USE_TEMP
   const uint32_t now = millis();
   if (temperaturePending) {
     if (now - temperatureRequestedAt < temperatureConversionMs) return;
@@ -130,6 +141,7 @@ void readTemperature() {
   temperature.requestTemperatures();
   temperatureRequestedAt = now;
   temperaturePending = true;
+#endif
 }
 
 #if __has_include("gateway_wifi.h")
@@ -178,8 +190,12 @@ void setup() {
   Serial1.setRxBufferSize(2048);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
   Serial.printf("Sensor UART RX on GPIO %d\n", gatewayRxPin);
+#if USE_TEMP
   temperature.begin();
   temperature.setWaitForConversion(false);
+#else
+  Serial.println("Temperature off (USE_TEMP=0): TDS uses 25 C");
+#endif
 
   if (queuePartition.begin() && outbox.begin(newQueueSequenceSeed())) queueMutex = xSemaphoreCreateMutex();
   if (!queueMutex) Serial.println("Sensor Flash queue unavailable: check partition table");
@@ -189,7 +205,11 @@ void setup() {
   if (queueMutex && xTaskCreate(uploadReadings, "kaew-upload", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
     Serial.println("Could not start sensor upload task; readings will remain queued");
   }
+#if USE_MIC
   if (!startMicrophoneCapture()) Serial.println("Voice unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
+#else
+  Serial.println("Microphone off (USE_MIC=0)");
+#endif
 #else
   Serial.println("Cloud upload disabled: configure include/gateway_wifi.h");
 #endif

@@ -2,6 +2,17 @@
 #include <HX711.h>
 #include "sensor_uart.h"
 
+// On/off switches come from platformio.ini; a sensor left out defaults to on.
+#ifndef USE_SCALE
+#define USE_SCALE 1
+#endif
+#ifndef USE_TDS
+#define USE_TDS 1
+#endif
+#ifndef USE_LEVEL
+#define USE_LEVEL 1
+#endif
+
 namespace
 {
 
@@ -85,20 +96,26 @@ void setup()
 {
   Serial.begin(115200);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, -1, sensorNodeTxPin);
+#if USE_SCALE
   scale.begin(HX711_DT_PIN, HX711_SCK_PIN);
   Serial.println("Keep the scale unloaded for tare");
   tareScale();
+#else
+  Serial.println("Scale off (USE_SCALE=0)");
+#endif
   analogReadResolution(12);
 
-  if (TDS_PIN >= 0)
-  {
-    pinMode(TDS_PIN, INPUT);
-    analogSetPinAttenuation(TDS_PIN, ADC_11db);
-  }
-  if (LEVEL_PIN >= 0)
-  {
-    pinMode(LEVEL_PIN, INPUT);
-  }
+#if USE_TDS
+  pinMode(TDS_PIN, INPUT);
+  analogSetPinAttenuation(TDS_PIN, ADC_11db);
+#else
+  Serial.println("TDS off (USE_TDS=0)");
+#endif
+#if USE_LEVEL
+  pinMode(LEVEL_PIN, INPUT);
+#else
+  Serial.println("Water level off (USE_LEVEL=0)");
+#endif
 
   Serial.printf("Sensor UART TX on GPIO %d\n", sensorNodeTxPin);
 }
@@ -109,18 +126,17 @@ void loop()
 
   // 1. อ่านแรงดันจากหัววัด TDS
   float tdsVoltage = -1.0f;
-  if (TDS_PIN >= 0)
-  {
-    tdsVoltage = readTdsVoltage(TDS_PIN);
-  }
+#if USE_TDS
+  tdsVoltage = readTdsVoltage(TDS_PIN);
+#endif
 
   // 2. อ่านค่าระดับน้ำ
-  const bool wet = LEVEL_PIN >= 0 && digitalRead(LEVEL_PIN) == LEVEL_WET_STATE;
+  bool wet = false;
   const char *waterLevel = "unknown";
-  if (LEVEL_PIN >= 0)
-  {
-    waterLevel = wet ? "wet" : "dry";
-  }
+#if USE_LEVEL
+  wet = digitalRead(LEVEL_PIN) == LEVEL_WET_STATE;
+  waterLevel = wet ? "wet" : "dry";
+#endif
 
   // 3. อ่านน้ำหนักจาก HX711
   bool validWeight = false;
@@ -138,7 +154,7 @@ void loop()
     Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::TdsVoltage), tdsVoltage);
   if (validWeight)
     Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Weight), grams);
-  if (LEVEL_PIN >= 0)
+  if (USE_LEVEL)
     Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), wet ? 1.0 : 0.0);
 
   const uint32_t elapsed = millis() - started;
