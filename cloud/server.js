@@ -11,6 +11,12 @@ const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
 const port = Number(process.env.PORT || 3000);
 const voiceHistory = [];
 const ttsQueue = [];
+const actuatorLeaseMs = 2000;
+const actuatorStoppedRunTtlMs = 60000;
+let actuatorRunId = null;
+const actuatorStoppedRunIds = new Map();
+let actuatorLeaseUntil = 0;
+let actuatorGatewaySeenAt = 0;
 let ttsPending = 0;
 const ttsWavHeaderBytes = 44;
 const maxTtsWavBytes = 4 * 1024 * 1024;
@@ -78,6 +84,64 @@ function authorizeDevice(req, res) {
 }
 
 const sensorApi = createSensorApi({ send, readBody, authorizeDevice });
+
+function isSameOriginRequest(req) {
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (fetchSite && fetchSite !== 'same-origin') return false;
+  if (!req.headers.origin) return true;
+  try { return new URL(req.headers.origin).host === req.headers.host; }
+  catch { return false; }
+}
+
+function rememberStoppedActuatorRun(runId, now) {
+  actuatorStoppedRunIds.set(runId, now + actuatorStoppedRunTtlMs);
+}
+
+function expireActuatorLease(now) {
+  for (const [runId, expiresAt] of actuatorStoppedRunIds) {
+    if (expiresAt <= now) actuatorStoppedRunIds.delete(runId);
+  }
+  if (actuatorRunId !== null && actuatorLeaseUntil <= now) {
+    rememberStoppedActuatorRun(actuatorRunId, now);
+    actuatorRunId = null;
+    actuatorLeaseUntil = 0;
+  }
+}
+
+async function controlActuator(req, res) {
+  if (!isSameOriginRequest(req)) return send(res, 403, { error: 'ต้องส่งคำสั่งจากหน้า Kaew เท่านั้น' });
+
+  let command;
+  try { command = JSON.parse((await readBody(req, 1024)).toString('utf8')); }
+  catch (error) {
+    return error instanceof RangeError
+      ? send(res, 413, { error: 'คำขอยาวเกินไป' })
+      : send(res, 400, { error: 'JSON ไม่ถูกต้อง' });
+  }
+
+  const { action, runId } = command ?? {};
+  if (!['start', 'renew', 'stop'].includes(action) ||
+      typeof runId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(runId)) {
+    return send(res, 400, { error: 'คำสั่ง Actuator ไม่ถูกต้อง' });
+  }
+
+  const now = Date.now();
+  expireActuatorLease(now);
+  if (action !== 'stop' && !actuatorStoppedRunIds.has(runId) &&
+      (actuatorRunId === null || actuatorRunId === runId)) {
+    actuatorRunId = runId;
+    actuatorLeaseUntil = now + actuatorLeaseMs;
+  } else if (action === 'stop') {
+    if (actuatorRunId === runId) {
+      actuatorRunId = null;
+      actuatorLeaseUntil = 0;
+    }
+    rememberStoppedActuatorRun(runId, now);
+  }
+
+  res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+  return res.end(JSON.stringify({ accepted: true }));
+}
 
 async function transcribeTyphoon(wav) {
   const form = new FormData();
@@ -156,6 +220,27 @@ http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }); return res.end(); }
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (url.pathname === '/api/sensors/events' && req.method === 'GET') return sensorApi.openStream(res);
+  if (url.pathname === '/api/actuator/control' && req.method === 'POST') return controlActuator(req, res);
+  if (url.pathname === '/api/actuator/status' && req.method === 'GET') {
+    const now = Date.now();
+    expireActuatorLease(now);
+    const active = actuatorRunId !== null && actuatorLeaseUntil > now;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    return res.end(JSON.stringify({ active, gatewayOnline: now - actuatorGatewaySeenAt < 5000 }));
+  }
+  if (url.pathname === '/api/actuator/command' && req.method === 'GET') {
+    if (!authorizeDevice(req, res)) return;
+    const now = Date.now();
+    actuatorGatewaySeenAt = now;
+    expireActuatorLease(now);
+    const active = actuatorRunId !== null && actuatorLeaseUntil > now;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    return res.end(JSON.stringify({
+      on: active,
+      leaseMs: active ? actuatorLeaseUntil - now : 0,
+      expiresAt: active ? actuatorLeaseUntil : 0,
+    }));
+  }
   if (url.pathname === '/api/tts' && req.method === 'POST') {
     let raw;
     try { raw = await readBody(req, 16 * 1024); }
@@ -247,7 +332,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/api/sensors' && req.method === 'GET') return sensorApi.getSnapshot(res);
   if (url.pathname === '/api/sensors' && req.method === 'POST') return sensorApi.receive(req, res);
   if (url.pathname === '/api/sensors/history' && req.method === 'GET') return sensorApi.getHistory(res, url.searchParams);
-  const path = url.pathname === '/' || url.pathname === '/voice' || url.pathname === '/tts' ? '/index.html' : url.pathname;
+  const path = ['/', '/voice', '/tts', '/actuator'].includes(url.pathname) ? '/index.html' : url.pathname;
   if (path.includes('..')) return send(res, 400, { error: 'Bad path' });
   try {
     const content = await readFile(join(root, path));

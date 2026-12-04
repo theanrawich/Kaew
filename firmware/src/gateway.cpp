@@ -8,6 +8,7 @@
 #include <freertos/semphr.h>
 
 #include "drink_reminder.h"
+#include "actuator_control.h"
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
@@ -330,6 +331,7 @@ void uploadReadings(void*) {
 void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
   Serial.begin(115200);
+  initializeActuatorOutput();
 #if USE_DISPLAY
   beginDisplay();
   if (displayReady && xTaskCreate(runDisplay, "kaew-display", 4096, nullptr, TaskPriority::display, nullptr) != pdPASS) {
@@ -351,6 +353,7 @@ void setup() {
 
 #if __has_include("gateway_wifi.h")
   beginSensorPublisher();
+  if (!startActuatorControl()) Serial.println("Actuator unavailable: check USE_RELAY, KAEW_DEVICE_TOKEN and relay pin");
   if (queueMutex && xTaskCreate(uploadReadings, "kaew-upload", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
     Serial.println("Could not start sensor upload task; readings will remain queued");
   }

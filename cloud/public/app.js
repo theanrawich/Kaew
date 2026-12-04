@@ -247,15 +247,116 @@ function openSensorHistory() {
   searchSensorHistory();
 }
 
+const waterButton = $('water-button');
+const actuatorLeaseRefreshMs = 500;
+let actuatorHeld = false;
+let actuatorRunId = null;
+let actuatorGatewayOnline = false;
+let actuatorHeartbeatTimer = null;
+let actuatorStatusTimer = null;
+
+function renderActuatorState() {
+  waterButton.classList.toggle('water-button-active', actuatorHeld);
+  waterButton.setAttribute('aria-pressed', String(actuatorHeld));
+  $('water-button-label').textContent = actuatorHeld ? 'กำลังปล่อยน้ำ · ปล่อยเพื่อหยุด' : 'กดค้างเพื่อปล่อยน้ำ';
+  $('actuator-status').textContent = actuatorHeld
+    ? (actuatorGatewayOnline ? 'กำลังปล่อยน้ำ · เลื่อนเมาส์ออกหรือปล่อยปุ่มเพื่อหยุด' : 'กำลังส่งคำสั่งไปยัง Gateway…')
+    : (actuatorGatewayOnline ? 'พร้อมใช้งาน · กดค้างเพื่อปล่อยน้ำ' : 'Gateway ยังไม่เชื่อมต่อ');
+  $('actuator-connection').querySelector('span').textContent = actuatorGatewayOnline ? 'Gateway พร้อมใช้งาน' : 'Gateway ออฟไลน์';
+  $('actuator-connection').classList.toggle('actuator-offline', !actuatorGatewayOnline);
+}
+
+async function postActuatorCommand(action, runId, keepalive = false) {
+  const response = await fetch('/api/actuator/control', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, runId }),
+    cache: 'no-store',
+    keepalive,
+  });
+  if (!response.ok) throw new Error('ส่งคำสั่ง Actuator ไม่สำเร็จ');
+}
+
+function startActuator() {
+  if (actuatorHeld) return;
+  actuatorHeld = true;
+  actuatorRunId = crypto.randomUUID();
+  const runId = actuatorRunId;
+  renderActuatorState();
+  void postActuatorCommand('start', runId).catch(() => {
+    if (actuatorHeld && actuatorRunId === runId) $('actuator-status').textContent = 'ส่งคำสั่งไม่สำเร็จ · ตรวจสอบการเชื่อมต่อแล้วลองใหม่';
+  });
+  actuatorHeartbeatTimer = setInterval(() => {
+    if (!actuatorHeld || actuatorRunId !== runId) return;
+    void postActuatorCommand('renew', runId).catch(() => {
+      if (actuatorHeld && actuatorRunId === runId) $('actuator-status').textContent = 'การเชื่อมต่อขาดหาย · ระบบจะหยุดมอเตอร์โดยอัตโนมัติ';
+    });
+  }, actuatorLeaseRefreshMs);
+}
+
+function stopActuator(keepalive = false) {
+  if (!actuatorHeld) return;
+  const runId = actuatorRunId;
+  actuatorHeld = false;
+  actuatorRunId = null;
+  clearInterval(actuatorHeartbeatTimer);
+  actuatorHeartbeatTimer = null;
+  renderActuatorState();
+  void postActuatorCommand('stop', runId, keepalive).catch(() => {});
+}
+
+async function loadActuatorStatus() {
+  try {
+    const response = await fetch('/api/actuator/status', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Gateway status unavailable');
+    const data = await response.json();
+    actuatorGatewayOnline = data.gatewayOnline === true;
+  } catch { actuatorGatewayOnline = false; }
+  renderActuatorState();
+}
+
+function syncActuatorPolling(active) {
+  if (active && actuatorStatusTimer === null) {
+    void loadActuatorStatus();
+    actuatorStatusTimer = setInterval(loadActuatorStatus, 2000);
+  } else if (!active && actuatorStatusTimer !== null) {
+    clearInterval(actuatorStatusTimer);
+    actuatorStatusTimer = null;
+  }
+}
+
+waterButton.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  startActuator();
+});
+waterButton.addEventListener('pointerleave', () => stopActuator());
+window.addEventListener('pointerup', () => stopActuator());
+window.addEventListener('pointercancel', () => stopActuator());
+waterButton.addEventListener('keydown', (event) => {
+  if (event.code !== 'Space' && event.code !== 'Enter') return;
+  event.preventDefault();
+  if (!event.repeat) startActuator();
+});
+window.addEventListener('keyup', (event) => {
+  if (event.code === 'Space' || event.code === 'Enter') stopActuator();
+});
+window.addEventListener('blur', () => stopActuator());
+window.addEventListener('pagehide', () => stopActuator(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopActuator(true); });
+waterButton.addEventListener('contextmenu', (event) => event.preventDefault());
+renderActuatorState();
+
 function navigate(view) {
-  const current = ['dashboard', 'sensor', 'voice', 'tts'].includes(view) ? view : 'dashboard';
-  for (const page of ['dashboard', 'sensor', 'voice', 'tts']) $(`${page}-view`).classList.toggle('hidden', current !== page);
+  const current = ['dashboard', 'sensor', 'actuator', 'voice', 'tts'].includes(view) ? view : 'dashboard';
+  if (current !== 'actuator') stopActuator();
+  for (const page of ['dashboard', 'sensor', 'actuator', 'voice', 'tts']) $(`${page}-view`).classList.toggle('hidden', current !== page);
   $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current[0].toUpperCase() + current.slice(1);
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === current));
   syncVoicePolling(current === 'voice');
+  syncActuatorPolling(current === 'actuator');
   if (current === 'sensor') openSensorHistory();
 }
-document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', link.dataset.view === 'voice' ? '/voice' : link.dataset.view === 'tts' ? '/tts' : `/#${link.dataset.view}`); }));
+document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', link.dataset.view === 'voice' || link.dataset.view === 'tts' || link.dataset.view === 'actuator' ? '/' + link.dataset.view : `/#${link.dataset.view}`); }));
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => { navigate(button.dataset.go); history.replaceState(null, '', `/#${button.dataset.go}`); }));
-navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.hash.slice(1));
-window.addEventListener('popstate', () => navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.hash.slice(1)));
+navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.pathname === '/actuator' ? 'actuator' : location.hash.slice(1));
+window.addEventListener('popstate', () => navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.pathname === '/actuator' ? 'actuator' : location.hash.slice(1)));

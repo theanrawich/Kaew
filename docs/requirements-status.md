@@ -1,13 +1,13 @@
 # สถานะ Requirements (Final Project)
 
-Snapshot วันที่ 2026-12-04 จากการอ่านโค้ดบน `rewrite-from-scratch` (commit `07e686d`) เทียบกับ Project Description ยังไม่ได้ build หรือรันบนฮาร์ดแวร์จริง
+สถานะปรับปรุงวันที่ 2026-12-04 จากการอ่านโค้ดเทียบกับ Project Description ยังไม่ได้ build หรือรันบนฮาร์ดแวร์จริง (commit `07e686d` เป็น baseline ก่อนเพิ่ม actuator)
 
 ## Minimum requirements (ขาดข้อละ −2)
 
 | ข้อ | สถานะ | หลักฐานในโค้ด |
 |---|---|---|
 | M1 เซ็นเซอร์ ≥5 ชนิด (node ≥2, gateway ≥2) | ผ่าน | node มี DS18B20, TDS, water level ส่วน gateway มี HX711 (น้ำหนัก) และไมค์ INMP441 |
-| M2 actuator ≥1 | **ไม่ผ่าน** | ไม่พบ pump, servo หรือ relay ใน firmware ลำโพง/TTS ไม่นับเป็น actuator |
+| M2 actuator ≥1 | **เพิ่ม relay control แล้ว; รอทดสอบฮาร์ดแวร์** | หน้า `/actuator` สั่ง relay ที่ Gateway GPIO 47 แบบกดค้าง พร้อม lease watchdog; ต้องต่อ relay และ motor จริงก่อนยืนยัน |
 | M3 node → gateway | ผ่าน | ส่งผ่าน UART ด้วยรูปแบบ `K1,<kind>,<value>` |
 | M4 AI ที่ควบคุม actuator หรือตัดสินใจ | **ยังไม่ครบ** | มี AI คือ Typhoon ASR แปลงเสียงเป็นข้อความ แต่ผลลัพธ์ไม่ได้ไปควบคุมอะไร และ gateway ไม่ได้ดึงเสียง TTS มาเล่น |
 | M5 cloud + dashboard | ผ่าน | Supabase เก็บข้อมูลดิบ มี dashboard บน Render |
