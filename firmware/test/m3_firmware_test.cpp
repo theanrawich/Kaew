@@ -60,6 +60,35 @@ void replaysOnlyUnacknowledgedReadingsAfterRestart() {
   assert(!recovered.peek(reading));
 }
 
+void flashEraseStartsANewSequenceButRestartKeepsPendingIds() {
+  TestFlash flash(2);
+  SensorQueue original(flash);
+  assert(original.begin((uint64_t{1} << 62) + 135));
+  assert(original.append(SensorKind::Weight, 25, 0) == QueueAppend::Stored);
+  SensorReading first{};
+  assert(original.peek(first));
+
+  SensorQueue restarted(flash);
+  assert(restarted.begin((uint64_t{1} << 62) + 512));
+  SensorReading replay{};
+  assert(restarted.peek(replay) && replay.sequence == first.sequence);
+  assert(restarted.acknowledge(replay.sequence));
+
+  SensorQueue drained(flash);
+  assert(drained.begin((uint64_t{1} << 62) + 512));
+  assert(drained.append(SensorKind::Weight, 27, 0) == QueueAppend::Stored);
+  assert(drained.peek(replay) && replay.sequence == first.sequence + 1);
+
+  for (size_t offset = 0; offset < flash.size(); offset += TestFlash::sectorSize) {
+    assert(flash.eraseSector(offset));
+  }
+  SensorQueue erased(flash);
+  assert(erased.begin((uint64_t{1} << 62) + 512));
+  assert(erased.append(SensorKind::Weight, 26, 0) == QueueAppend::Stored);
+  SensorReading replacement{};
+  assert(erased.peek(replacement) && replacement.sequence > replay.sequence);
+}
+
 void retainsLatestReadingsWhenFullAcrossFlashWrapAndRestart() {
   TestFlash flash(2);
   SensorQueue queue(flash);
@@ -196,6 +225,7 @@ void parsesCompleteUartFramesAndResynchronizes() {
 
 int main() {
   replaysOnlyUnacknowledgedReadingsAfterRestart();
+  flashEraseStartsANewSequenceButRestartKeepsPendingIds();
   retainsLatestReadingsWhenFullAcrossFlashWrapAndRestart();
   skipsTornRecordAndKeepsEarlierReadings();
   failedAppendCannotExpireAnExistingReading();

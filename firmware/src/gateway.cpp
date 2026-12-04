@@ -1,7 +1,9 @@
 #include <Arduino.h>
 #include <HX711.h>
 #include <ctime>
+#include <bootloader_random.h>
 #include <esp_partition.h>
+#include <esp_system.h>
 #include <freertos/semphr.h>
 
 #include "microphone_capture.h"
@@ -40,6 +42,16 @@ QueuePartition queuePartition;
 SensorQueue outbox(queuePartition);
 SemaphoreHandle_t queueMutex = nullptr;
 SensorUartReader nodeInput;
+
+uint64_t newQueueSequenceSeed() {
+  uint64_t seed;
+  // The RF entropy source is unavailable before Wi-Fi starts.
+  bootloader_random_enable();
+  esp_fill_random(&seed, sizeof(seed));
+  bootloader_random_disable();
+  // Start above the sequence range used by firmware that counted from 1.
+  return seed | (uint64_t{1} << 62);
+}
 
 HX711 scale;
 constexpr float calibrationFactor = 735.7f;
@@ -147,7 +159,7 @@ void setup() {
   scale.begin(5, 4);  // DT=GPIO5, SCK=GPIO4
   Serial.println("Keep the scale unloaded for tare");
 
-  if (queuePartition.begin() && outbox.begin()) queueMutex = xSemaphoreCreateMutex();
+  if (queuePartition.begin() && outbox.begin(newQueueSequenceSeed())) queueMutex = xSemaphoreCreateMutex();
   if (!queueMutex) Serial.println("Sensor Flash queue unavailable: check partition table");
 
 #if __has_include("gateway_wifi.h")

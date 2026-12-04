@@ -30,7 +30,7 @@ class SensorQueue {
 public:
   explicit SensorQueue(SensorQueueStorage& storage) : flash(storage) {}
 
-  bool begin() {
+  bool begin(uint64_t freshSequenceSeed = 0) {
     ready = false;
     if (flash.size() < 2 * sectorSize || flash.size() % sectorSize != 0) return false;
     slotCount = flash.size() / sizeof(Slot);
@@ -46,8 +46,16 @@ public:
         }
       }
     }
-    nextSequence = newest + 1;
-    head = oldestRetained();
+    if (newest == 0) {
+      // Start at a sector boundary so the first append can erase any torn data.
+      // Leave the upper half of the sequence range available for later appends.
+      constexpr uint64_t slotsPerSector = sectorSize / sizeof(Slot);
+      nextSequence = (freshSequenceSeed & (UINT64_MAX / 2) & ~(slotsPerSector - 1)) + 1;
+      head = nextSequence;
+    } else {
+      nextSequence = newest + 1;
+      head = oldestRetained();
+    }
     ready = true;
     return true;
   }
