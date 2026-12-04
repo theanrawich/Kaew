@@ -52,18 +52,26 @@ constexpr int displayWidth = 128;
 constexpr int displayHeight = 64;
 Adafruit_SSD1306 display(displayWidth, displayHeight, &Wire, -1);
 bool displayReady = false;
-uint32_t lastDisplayUpdateMs = 0;
+time_t lastDisplayedSecond = 0;
+bool syncingMessageDisplayed = false;
+// After setup, the display task is the only task that accesses Wire.
 
 void updateDisplay() {
-  if (!displayReady || millis() - lastDisplayUpdateMs < 250) return;
-  lastDisplayUpdateMs = millis();
+  if (!displayReady) return;
+  const time_t now = std::time(nullptr);
+  if (now < 1700000000) {
+    if (syncingMessageDisplayed) return;
+    syncingMessageDisplayed = true;
+  } else {
+    if (now == lastDisplayedSecond) return;
+    lastDisplayedSecond = now;
+  }
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
   display.setTextSize(1);
   display.setCursor(0, 0);
   display.println(F("KAEW GATEWAY"));
   display.drawLine(0, 12, displayWidth - 1, 12, SSD1306_WHITE);
-  const time_t now = std::time(nullptr);
   if (now >= 1700000000) {
     struct tm localTime;
     if (localtime_r(&now, &localTime)) {
@@ -83,6 +91,13 @@ void updateDisplay() {
     display.println(F("Syncing time..."));
   }
   display.display();
+}
+
+void runDisplay(void*) {
+  for (;;) {
+    updateDisplay();
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
 }
 
 void beginDisplay() {
@@ -231,6 +246,9 @@ void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
   Serial.begin(115200);
   beginDisplay();
+  if (displayReady && xTaskCreate(runDisplay, "kaew-display", 4096, nullptr, TaskPriority::display, nullptr) != pdPASS) {
+    Serial.println("Could not start OLED display task");
+  }
   Serial1.setRxBufferSize(2048);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
   Serial.printf("Sensor UART RX on GPIO %d\n", gatewayRxPin);
@@ -254,6 +272,5 @@ void setup() {
 void loop() {
   readNodeUart();
   readTemperature();
-  updateDisplay();
   delay(1);
 }
