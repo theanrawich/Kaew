@@ -9,6 +9,7 @@
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
+#include "task_priorities.h"
 
 namespace {
 
@@ -152,6 +153,7 @@ void uploadReadings(void*) {
 }  // namespace
 
 void setup() {
+  vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
   Serial.begin(115200);
   Serial1.setRxBufferSize(2048);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
@@ -164,7 +166,7 @@ void setup() {
 
 #if __has_include("gateway_wifi.h")
   beginSensorPublisher();
-  if (queueMutex && xTaskCreate(uploadReadings, "kaew-upload", 8192, nullptr, 1, nullptr) != pdPASS) {
+  if (queueMutex && xTaskCreate(uploadReadings, "kaew-upload", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
     Serial.println("Could not start sensor upload task; readings will remain queued");
   }
   if (!startMicrophoneCapture()) Serial.println("Voice unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");

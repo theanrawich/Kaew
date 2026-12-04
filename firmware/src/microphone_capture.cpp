@@ -17,6 +17,7 @@
 #endif
 #include "audio_processing.h"
 #include "speech_capture.h"
+#include "task_priorities.h"
 
 namespace {
 constexpr const char *uploadToken = KAEW_DEVICE_TOKEN;
@@ -202,9 +203,9 @@ bool startMicrophoneCapture() {
     }
     if (beginMic()) {
       TaskHandle_t uploader = nullptr;
-      if (xTaskCreatePinnedToCore(uploadClips, "stt_upload", 8192, nullptr, 1,
+      if (xTaskCreatePinnedToCore(uploadClips, "stt_upload", 8192, nullptr, TaskPriority::upload,
                                   &uploader, 0) == pdPASS) {
-        if (xTaskCreatePinnedToCore(acquireMicrophone, "kaew-mic", 4096, nullptr, 1,
+        if (xTaskCreatePinnedToCore(acquireMicrophone, "kaew-mic", 4096, nullptr, TaskPriority::mic,
                                     nullptr, 0) == pdPASS) {
           Serial.println("Calibrating microphone background noise.");
           return true;
