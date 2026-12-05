@@ -37,7 +37,8 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   http.setConnectTimeout(2500);
   http.setTimeout(13500);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!http.begin(client, "https://kaew-cloud.onrender.com/api/hydration/decision")) return false;
+  if (!ensureCloudDns() ||
+      !http.begin(client, "https://kaew-cloud.onrender.com/api/hydration/decision")) return false;
 
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Authorization", String("Bearer ") + sensorDeviceToken);

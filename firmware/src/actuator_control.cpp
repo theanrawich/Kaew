@@ -103,6 +103,7 @@ void relaySafetyTask(void*) {
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
+#include "cloud_dns.h"
 #include "gateway_wifi.h"
 #include "render_ca.h"
 
@@ -130,7 +131,7 @@ bool pollManualLease() {
   request.setConnectTimeout(commandConnectTimeoutMs);
   request.setTimeout(commandRequestTimeoutMs);
   request.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!request.begin(client, nextCommandEndpoint)) return false;
+  if (!ensureCloudDns() || !request.begin(client, nextCommandEndpoint)) return false;
 
   request.addHeader("Authorization", String("Bearer ") + deviceToken);
   const int status = request.GET();

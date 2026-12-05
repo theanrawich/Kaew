@@ -13,6 +13,7 @@
 #include <memory>
 
 #include "alarm_tone.h"
+#include "cloud_dns.h"
 #include "gateway_wifi.h"
 #include "render_ca.h"
 #include "speaker_wav.h"
@@ -102,7 +103,7 @@ bool pollSpeaker(String& pendingAck) {
   http.setTimeout(15000);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   const bool acknowledging = pendingAck.length() != 0;
-  if (!http.begin(client, acknowledging ? ackEndpoint : nextEndpoint)) return false;
+  if (!ensureCloudDns() || !http.begin(client, acknowledging ? ackEndpoint : nextEndpoint)) return false;
   http.addHeader("Authorization", String("Bearer ") + deviceToken);
   if (acknowledging) {
     http.addHeader("Content-Type", "text/plain");
