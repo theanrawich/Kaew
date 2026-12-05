@@ -475,9 +475,10 @@ function startWaterHold(event) {
 async function renewWaterHold(epoch) {
   if (epoch !== actuatorEpoch) return;
   const startedAt = performance.now();
-  await sendActuatorCommand('renew', { runId: actuatorRunId });
+  const { delivered } = await sendActuatorCommand('renew', { runId: actuatorRunId });
   if (epoch !== actuatorEpoch) return;
-  setActuatorStatus('ส่งคำขอเปิดแล้ว · กดค้างได้ไม่เกิน 15 วินาที', 'queued');
+  if (delivered) setActuatorStatus('อุปกรณ์รับคำสั่งแล้ว · น้ำกำลังไหล (สูงสุด 15 วินาที)', 'queued');
+  else setActuatorStatus('ส่งคำขอเปิดแล้ว · รออุปกรณ์รับคำสั่ง…', 'pending');
   actuatorRenewTimer = setTimeout(() => {
     renewWaterHold(epoch).catch((error) => failWaterHold(epoch, error));
   }, Math.max(0, actuatorRenewIntervalMs - (performance.now() - startedAt)));

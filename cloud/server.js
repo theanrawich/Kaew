@@ -37,6 +37,9 @@ const ttsQueue = [];
 const actuatorLeaseMs = 2500;
 const actuatorRunLimitMs = 15000;
 let actuatorRun = null;
+// Gateways long-poll /api/actuator/next?since=<state>; each waiter is woken when the state changes.
+const actuatorWaiters = new Set();
+const actuatorLongPollMs = 20000;
 const actuatorClientSequences = new Map();
 const actuatorClientSequenceTtlMs = 60 * 60 * 1000;
 let ttsPending = 0;
@@ -57,6 +60,51 @@ const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' });
   res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
 };
+
+function activeActuatorRun(now = Date.now()) {
+  return actuatorRun?.confirmed && actuatorRun.expiresAt > now ? actuatorRun : null;
+}
+
+function actuatorStateKey(run) {
+  return run ? `${run.id}@${run.expiresAt}` : 'idle';
+}
+
+function notifyActuatorWaiters() {
+  for (const wake of [...actuatorWaiters]) wake();
+}
+
+function sendActuatorLease(res) {
+  const run = activeActuatorRun();
+  if (!run) {
+    res.writeHead(204);
+    return res.end();
+  }
+  run.deliveredAt ??= Date.now();
+  // Older Gateway firmware recognizes only open/close and ignores hold.
+  return send(res, 200, { id: run.id, command: 'hold', expiresAt: run.expiresAt });
+}
+
+// Answer at once if the Gateway's known state is stale; otherwise hold the request
+// until the run starts, renews, closes or expires, so the relay follows the button.
+function waitForActuatorChange(res, since) {
+  return new Promise((resolve) => {
+    let timer;
+    const finish = (reply) => {
+      clearTimeout(timer);
+      actuatorWaiters.delete(wake);
+      res.off('close', abandon);
+      if (reply) sendActuatorLease(res);
+      resolve();
+    };
+    const wake = () => { if (actuatorStateKey(activeActuatorRun()) !== since) finish(true); };
+    const abandon = () => finish(false);
+    const run = activeActuatorRun();
+    const waitMs = run ? Math.min(actuatorLongPollMs, run.expiresAt - Date.now() + 5) : actuatorLongPollMs;
+    timer = setTimeout(() => finish(true), Math.max(0, waitMs));
+    actuatorWaiters.add(wake);
+    res.on('close', abandon);
+  });
+}
 
 function acceptActuatorSequence(clientId, sequence) {
   const now = Date.now();
@@ -364,7 +412,10 @@ const server = http.createServer(async (req, res) => {
     const now = Date.now();
     if (actuatorRun?.expiresAt <= now) actuatorRun = null;
     if (command === 'close') {
-      if (actuatorRun?.clientId === clientId && (runId === undefined || actuatorRun.id === runId)) actuatorRun = null;
+      if (actuatorRun?.clientId === clientId && (runId === undefined || actuatorRun.id === runId)) {
+        actuatorRun = null;
+        notifyActuatorWaiters();
+      }
       return send(res, 202, { status: 'released' });
     }
     if (receivedAt + actuatorLeaseMs <= now) return send(res, 409, { error: 'คำสั่งหมดอายุ' });
@@ -382,17 +433,15 @@ const server = http.createServer(async (req, res) => {
     }
     actuatorRun.confirmed = true;
     actuatorRun.expiresAt = Math.min(receivedAt + actuatorLeaseMs, actuatorRun.stopAt);
-    return send(res, 202, { status: 'held', expiresAt: actuatorRun.expiresAt });
+    notifyActuatorWaiters();
+    return send(res, 202, { status: 'held', expiresAt: actuatorRun.expiresAt, delivered: Boolean(actuatorRun.deliveredAt) });
   }
   if (url.pathname === '/api/actuator/next' && req.method === 'GET') {
     if (!authorizeDevice(req, res)) return;
     res.setHeader('Cache-Control', 'no-store');
-    if (!actuatorRun?.confirmed || actuatorRun.expiresAt <= Date.now()) {
-      res.writeHead(204);
-      return res.end();
-    }
-    // Older Gateway firmware recognizes only open/close and ignores hold.
-    return send(res, 200, { id: actuatorRun.id, command: 'hold', expiresAt: actuatorRun.expiresAt });
+    const since = url.searchParams.get('since');
+    if (since === null || since !== actuatorStateKey(activeActuatorRun())) return sendActuatorLease(res);
+    return waitForActuatorChange(res, since);
   }
   if (url.pathname === '/api/actuator/ack' && req.method === 'POST') {
     if (!authorizeDevice(req, res)) return;
@@ -414,4 +463,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, content, types[extname(path)] || 'application/octet-stream');
   } catch { send(res, 404, 'Not found', 'text/plain; charset=utf-8'); }
 });
+// Keep idle connections open longer than a Gateway long-poll gap so its TLS session is reused.
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 server.listen(port, '0.0.0.0', () => console.log(`Dashboard listening on ${server.address().port}`));
