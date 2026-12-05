@@ -114,65 +114,94 @@ void relaySafetyTask(void*) {
 namespace {
 constexpr char deviceToken[] = KAEW_DEVICE_TOKEN;
 constexpr char nextCommandEndpoint[] = "https://kaew-cloud.onrender.com/api/actuator/next";
-constexpr uint32_t commandPollIntervalMs = 500;
+// The cloud holds each request until the lease changes (up to 20 s), so the
+// relay follows the web button within one round trip instead of a poll cycle.
+constexpr uint32_t commandRetryDelayMs = 500;
+constexpr uint32_t commandMinGapMs = 50;
 constexpr uint32_t commandConnectTimeoutMs = 3000;
-constexpr uint32_t commandRequestTimeoutMs = 3000;
+constexpr uint32_t commandRequestTimeoutMs = 25000;
 
 bool cloudTimeReady() {
   return WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000;
 }
 
+// One TLS connection is kept open between polls; a fresh handshake per poll
+// costs about a second on the ESP32 and was the main source of lag.
+WiFiClientSecure leaseClient;
+HTTPClient leaseRequest;
+String knownLeaseState = "idle";
+
+void dropLeaseConnection() {
+  leaseRequest.end();
+  leaseClient.stop();
+}
+
 bool pollManualLease() {
-  WiFiClientSecure client;
-  client.setCACert(renderCa);
-  client.setHandshakeTimeout(3);
+  if (!leaseClient.connected() && !ensureCloudDns()) return false;
+  const String url = String(nextCommandEndpoint) + "?since=" + knownLeaseState;
+  if (!leaseRequest.begin(leaseClient, url)) return false;
 
-  HTTPClient request;
-  request.setConnectTimeout(commandConnectTimeoutMs);
-  request.setTimeout(commandRequestTimeoutMs);
-  request.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!ensureCloudDns() || !request.begin(client, nextCommandEndpoint)) return false;
-
-  request.addHeader("Authorization", String("Bearer ") + deviceToken);
-  const int status = request.GET();
+  leaseRequest.addHeader("Authorization", String("Bearer ") + deviceToken);
+  const int status = leaseRequest.GET();
   if (status == 204) {
-    request.end();
+    leaseRequest.end();
+    knownLeaseState = "idle";
     applyManualLease(0);
     return true;
   }
   if (status != 200) {
-    request.end();
+    dropLeaseConnection();
     return false;
   }
 
-  const String responseBody = request.getString();
-  request.end();
+  const String responseBody = leaseRequest.getString();
+  leaseRequest.end();
 
   JsonDocument document;
   if (deserializeJson(document, responseBody) ||
       document["command"] != "hold" ||
+      !document["id"].is<const char*>() ||
       !document["expiresAt"].is<int64_t>()) {
     Serial.println("Actuator returned an invalid lease");
+    knownLeaseState = "idle";
     return false;
   }
 
   const int64_t expiresAtMs = document["expiresAt"].as<int64_t>();
   if (expiresAtMs <= 0) return false;
+  char expiresText[24];
+  snprintf(expiresText, sizeof(expiresText), "%lld", static_cast<long long>(expiresAtMs));
+  knownLeaseState = String(document["id"].as<const char*>()) + "@" + expiresText;
   applyManualLease(expiresAtMs);
   return true;
 }
 
 void commandPollingTask(void*) {
+  leaseClient.setCACert(renderCa);
+  leaseClient.setHandshakeTimeout(3);
+  leaseRequest.setReuse(true);
+  leaseRequest.setConnectTimeout(commandConnectTimeoutMs);
+  leaseRequest.setTimeout(commandRequestTimeoutMs);
+  leaseRequest.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+
   uint32_t lastFailureLogMs = 0;
   for (;;) {
-    if (cloudTimeReady() && !pollManualLease()) {
-      const uint32_t now = millis();
-      if (now - lastFailureLogMs >= 5000) {
-        Serial.println("Actuator lease polling failed; retrying");
-        lastFailureLogMs = now;
-      }
+    if (!cloudTimeReady()) {
+      vTaskDelay(pdMS_TO_TICKS(commandRetryDelayMs));
+      continue;
     }
-    vTaskDelay(pdMS_TO_TICKS(commandPollIntervalMs));
+    if (pollManualLease()) {
+      vTaskDelay(pdMS_TO_TICKS(commandMinGapMs));
+      continue;
+    }
+    // Ask for the current state next time; a held lease still expires on its own.
+    knownLeaseState = "idle";
+    const uint32_t now = millis();
+    if (now - lastFailureLogMs >= 5000) {
+      Serial.println("Actuator lease polling failed; retrying");
+      lastFailureLogMs = now;
+    }
+    vTaskDelay(pdMS_TO_TICKS(commandRetryDelayMs));
   }
 }
 }  // namespace

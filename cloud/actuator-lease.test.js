@@ -81,4 +81,27 @@ test('manual actuator requires a live hold and discards expired or released runs
   assert.equal((await command('close', nextId)).status, 202);
   assert.equal((await next()).status, 204);
   assert.equal((await command('renew', nextId)).status, 409);
+
+  // Long-poll: a Gateway that already knows the state waits for the next change.
+  const idleSince = Date.now();
+  const idlePoll = fetch(endpoint + '/next?since=idle', { headers: authorization });
+  await setTimeout(150);
+  const heldOpen = await command('open');
+  const { id: heldId } = await heldOpen.json();
+  const firstRenew = await command('renew', heldId);
+  assert.equal((await firstRenew.json()).delivered, true, 'a waiting Gateway gets the hold before the renew returns');
+  const woken = await idlePoll;
+  assert.equal(woken.status, 200, 'the waiting Gateway is woken by the hold');
+  assert.ok(Date.now() - idleSince < 2000);
+  const heldLease = await woken.json();
+  assert.equal(heldLease.id, heldId);
+  assert.equal((await (await command('renew', heldId)).json()).delivered, true);
+
+  const current = await (await next()).json();
+  const heldPoll = fetch(endpoint + '/next?since=' + heldId + '@' + current.expiresAt, { headers: authorization });
+  await setTimeout(100);
+  const closedAt = Date.now();
+  assert.equal((await command('close', heldId)).status, 202);
+  assert.equal((await heldPoll).status, 204, 'close wakes the waiting Gateway');
+  assert.ok(Date.now() - closedAt < 500, 'close reaches the Gateway at once');
 });
