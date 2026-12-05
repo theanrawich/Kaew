@@ -416,6 +416,7 @@ const actuatorClientIdKey = 'kaew-actuator-control-id';
 const actuatorSequenceKey = 'kaew-actuator-command-sequence';
 const actuatorStatus = $('actuator-status');
 const waterOpenButton = $('water-open');
+const waterPulseButton = $('water-pulse');
 let actuatorHoldActive = false;
 let actuatorPointerId = null;
 let actuatorEpoch = 0;
@@ -472,7 +473,7 @@ function sendActuatorCommand(command, { runId, keepalive = false } = {}) {
 }
 
 function startWaterHold(event) {
-  if (actuatorHoldActive) return;
+  if (actuatorHoldActive || waterOpenButton.disabled) return;
   if (event?.type === 'pointerdown') {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
@@ -480,6 +481,7 @@ function startWaterHold(event) {
     try { waterOpenButton.setPointerCapture(event.pointerId); } catch {}
   }
   actuatorHoldActive = true;
+  waterPulseButton.disabled = true;
   const epoch = ++actuatorEpoch;
   waterOpenButton.setAttribute('aria-pressed', 'true');
   setActuatorStatus('กำลังส่งคำสั่งเปิด…', 'pending');
@@ -504,6 +506,7 @@ async function renewWaterHold(epoch) {
 
 function endWaterHold() {
   actuatorHoldActive = false;
+  waterPulseButton.disabled = false;
   actuatorPointerId = null;
   clearTimeout(actuatorRenewTimer);
   actuatorEpoch += 1;
@@ -536,6 +539,23 @@ function releaseWater() {
   });
 }
 
+waterPulseButton.addEventListener('click', async () => {
+  if (actuatorHoldActive || waterPulseButton.disabled) return;
+  waterPulseButton.disabled = true;
+  waterOpenButton.disabled = true;
+  setActuatorStatus('กำลังส่งคำสั่งเปิด 1 วิ…', 'pending');
+  try {
+    await sendActuatorCommand('pulse');
+    setActuatorStatus('ส่งคำสั่งเปิด 1 วิแล้ว', 'queued');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  } catch (error) {
+    const detail = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' : error.message;
+    setActuatorStatus(detail, 'error');
+  } finally {
+    waterPulseButton.disabled = false;
+    waterOpenButton.disabled = false;
+  }
+});
 waterOpenButton.addEventListener('pointerdown', startWaterHold);
 waterOpenButton.addEventListener('pointerup', (event) => {
   if (actuatorPointerId === null || event.pointerId === actuatorPointerId) releaseWater();

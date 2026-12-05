@@ -36,6 +36,7 @@ function openVoiceStream(res) {
 const ttsQueue = [];
 const actuatorLeaseMs = 2500;
 const actuatorRunLimitMs = 15000;
+const actuatorPulseMs = 1000;
 let actuatorRun = null;
 // Gateways long-poll /api/actuator/next?since=<state>; each waiter is woken when the state changes.
 const actuatorWaiters = new Set();
@@ -403,7 +404,7 @@ const server = http.createServer(async (req, res) => {
     try { body = JSON.parse((await readBody(req, 1024)).toString('utf8')); }
     catch { return send(res, 400, { error: 'JSON ไม่ถูกต้อง' }); }
     const { command, clientId, sequence, runId } = body ?? {};
-    if (!['open', 'renew', 'close'].includes(command)) return send(res, 400, { error: 'คำสั่ง Actuator ไม่ถูกต้อง' });
+    if (!['open', 'pulse', 'renew', 'close'].includes(command)) return send(res, 400, { error: 'คำสั่ง Actuator ไม่ถูกต้อง' });
     if (typeof clientId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(clientId) || !Number.isSafeInteger(sequence) || sequence < 1) {
       return send(res, 400, { error: 'control ID หรือ sequence ไม่ถูกต้อง' });
     }
@@ -418,9 +419,20 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 202, { status: 'released' });
     }
+    if (command === 'pulse') {
+      const expiresAt = receivedAt + actuatorPulseMs;
+      if (expiresAt <= now) return send(res, 409, { error: 'คำสั่งหมดอายุ' });
+      if (actuatorRun) return send(res, 409, { error: 'Actuator กำลังถูกควบคุมอยู่' });
+      const id = randomUUID();
+      actuatorRun = { id, clientId, confirmed: true, expiresAt, pulse: true };
+      notifyActuatorWaiters();
+      return send(res, 202, { id, expiresAt });
+    }
     if (receivedAt + actuatorLeaseMs <= now) return send(res, 409, { error: 'คำสั่งหมดอายุ' });
     if (command === 'open') {
-      if (actuatorRun && actuatorRun.clientId !== clientId) return send(res, 409, { error: 'Actuator กำลังถูกควบคุมอยู่' });
+      if (actuatorRun && (actuatorRun.pulse || actuatorRun.clientId !== clientId)) {
+        return send(res, 409, { error: 'Actuator กำลังถูกควบคุมอยู่' });
+      }
       // A press only reserves a run. The browser must confirm it is still held.
       actuatorRun = {
         id: randomUUID(), clientId, confirmed: false,
@@ -428,7 +440,7 @@ const server = http.createServer(async (req, res) => {
       };
       return send(res, 202, { id: actuatorRun.id, status: 'pending' });
     }
-    if (!actuatorRun || actuatorRun.clientId !== clientId || actuatorRun.id !== runId) {
+    if (!actuatorRun || actuatorRun.pulse || actuatorRun.clientId !== clientId || actuatorRun.id !== runId) {
       return send(res, 409, { error: 'คำสั่งหมดอายุหรือถูกปล่อยแล้ว' });
     }
     actuatorRun.confirmed = true;
