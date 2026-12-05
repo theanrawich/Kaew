@@ -13,6 +13,10 @@ const port = Number(process.env.PORT || 3000);
 const voiceHistory = [];
 const ttsQueue = [];
 const actuatorQueue = [];
+const actuatorClientSequences = new Map();
+const actuatorClientSequenceTtlMs = 60 * 60 * 1000;
+let actuatorRequestOrder = 0;
+let lastAcceptedActuatorRequestOrder = 0;
 let ttsPending = 0;
 const ttsWavHeaderBytes = 44;
 const maxTtsWavBytes = 4 * 1024 * 1024;
@@ -21,6 +25,22 @@ const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' });
   res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
 };
+
+function acceptActuatorSequence(clientId, sequence) {
+  const now = Date.now();
+  for (const [id, entry] of actuatorClientSequences) {
+    if (now - entry.updatedAt <= actuatorClientSequenceTtlMs) break;
+    actuatorClientSequences.delete(id);
+  }
+  const previous = actuatorClientSequences.get(clientId);
+  if (previous && sequence <= previous.sequence) return false;
+  actuatorClientSequences.delete(clientId);
+  actuatorClientSequences.set(clientId, { sequence, updatedAt: now });
+  while (actuatorClientSequences.size > 10000) {
+    actuatorClientSequences.delete(actuatorClientSequences.keys().next().value);
+  }
+  return true;
+}
 
 function validGatewayWav(wav) {
   if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') return false;
@@ -74,18 +94,6 @@ function authorizeDevice(req, res) {
   const expected = Buffer.from(deviceToken);
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
     send(res, 401, { error: 'Bearer token ไม่ถูกต้อง' });
-    return false;
-  }
-  return true;
-}
-
-function authorizeActuatorControl(req, res) {
-  const token = process.env.KAEW_ACTUATOR_CONTROL_TOKEN;
-  const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
-  const supplied = Buffer.from(bearer?.[1] ?? '');
-  const expected = Buffer.from(token || '');
-  if (!token || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-    send(res, token ? 401 : 503, { error: token ? 'Actuator control token ไม่ถูกต้อง' : 'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า KAEW_ACTUATOR_CONTROL_TOKEN' });
     return false;
   }
   return true;
@@ -176,6 +184,9 @@ async function synthesizeEdgeWav(text, voice, volume) {
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }); return res.end(); }
   const url = new URL(req.url, `http://${req.headers.host}`);
+  const requestOrderAtArrival = url.pathname === '/api/actuator/commands' && req.method === 'POST'
+    ? ++actuatorRequestOrder
+    : 0;
   if (url.pathname === '/api/sensors/events' && req.method === 'GET') return sensorApi.openStream(res);
   if (url.pathname === '/api/reminders/drink' && req.method === 'POST') return receiveReminder(req, res);
   if (url.pathname === '/api/tts' && req.method === 'POST') {
@@ -267,12 +278,22 @@ http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ history: voiceHistory }));
   }
   if (url.pathname === '/api/actuator/commands' && req.method === 'POST') {
-    if (!authorizeActuatorControl(req, res)) return;
     let body;
     try { body = JSON.parse((await readBody(req, 1024)).toString('utf8')); }
     catch { return send(res, 400, { error: 'JSON ไม่ถูกต้อง' }); }
     if (!['open', 'close'].includes(body?.command)) return send(res, 400, { error: 'command ต้องเป็น open หรือ close' });
-    if (actuatorQueue.length >= 10) return send(res, 429, { error: 'คิว Actuator เต็ม' });
+    const clientId = body?.clientId;
+    const sequence = body?.sequence;
+    if (typeof clientId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(clientId) || !Number.isSafeInteger(sequence) || sequence < 1) {
+      return send(res, 400, { error: 'control ID หรือ sequence ไม่ถูกต้อง' });
+    }
+    if (!acceptActuatorSequence(clientId, sequence)) return send(res, 409, { error: 'คำสั่งเก่าถูกละเว้น' });
+    if (requestOrderAtArrival <= lastAcceptedActuatorRequestOrder) return send(res, 409, { error: 'คำสั่งเก่าถูกละเว้น' });
+    lastAcceptedActuatorRequestOrder = requestOrderAtArrival;
+    if (body.command === 'close') {
+      actuatorQueue.length = 0;
+    }
+    else if (actuatorQueue.length >= 10) return send(res, 429, { error: 'คิว Actuator เต็ม' });
     const item = { id: randomUUID(), command: body.command, createdAt: new Date().toISOString() };
     actuatorQueue.push(item);
     return send(res, 202, { ...item, status: 'queued' });

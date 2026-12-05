@@ -320,26 +320,139 @@ function openSensorHistory() {
   searchSensorHistory();
 }
 
+let currentView = 'dashboard';
 function navigate(view) {
-  const current = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator'].includes(view) ? view : 'dashboard';
-  for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator']) $(`${page}-view`).classList.toggle('hidden', current !== page);
-  $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current === 'management' ? 'Data Management' : current[0].toUpperCase() + current.slice(1);
-  document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === current));
-  syncVoicePolling(current === 'voice');
-  if (current === 'sensor') openSensorHistory();
+  const nextView = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator'].includes(view) ? view : 'dashboard';
+  if (currentView === 'actuator' && nextView !== 'actuator') releaseWater('navigation');
+  currentView = nextView;
+  for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator']) $(`${page}-view`).classList.toggle('hidden', nextView !== page);
+  $('crumb').textContent = nextView === 'tts' ? 'Text To Speech' : nextView === 'management' ? 'Data Management' : nextView[0].toUpperCase() + nextView.slice(1);
+  document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === nextView));
+  syncVoicePolling(nextView === 'voice');
+  if (nextView === 'sensor') openSensorHistory();
 }
-function setWaterState(isOpen) {
-  $('actuator-status').textContent = `สถานะจำลอง: ${isOpen ? 'เปิดน้ำ' : 'ปิดน้ำ'}`;
-  $('water-open').setAttribute('aria-pressed', String(isOpen));
+const actuatorClientIdKey = 'kaew-actuator-control-id';
+const actuatorSequenceKey = 'kaew-actuator-command-sequence';
+const actuatorStatus = $('actuator-status');
+const waterOpenButton = $('water-open');
+let actuatorHoldActive = false;
+let actuatorPointerId = null;
+let actuatorEpoch = 0;
+
+function createActuatorClientId() {
+  return globalThis.crypto?.randomUUID?.() || `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
-$('water-open').addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 && event.pointerType === 'mouse') return;
-  event.preventDefault();
-  setWaterState(true);
+
+function loadActuatorControlSession() {
+  try {
+    const clientId = sessionStorage.getItem(actuatorClientIdKey);
+    const savedSequence = sessionStorage.getItem(actuatorSequenceKey);
+    const sequence = Number(savedSequence);
+    if (clientId && savedSequence !== null && Number.isSafeInteger(sequence) && sequence >= 0) return { clientId, sequence };
+    const newClientId = createActuatorClientId();
+    sessionStorage.setItem(actuatorClientIdKey, newClientId);
+    sessionStorage.setItem(actuatorSequenceKey, '0');
+    return { clientId: newClientId, sequence: 0 };
+  } catch {
+    return { clientId: createActuatorClientId(), sequence: 0 };
+  }
+}
+
+const actuatorControlSession = loadActuatorControlSession();
+const actuatorClientId = actuatorControlSession.clientId;
+let actuatorCommandSequence = actuatorControlSession.sequence;
+
+function setActuatorStatus(message, state = 'idle') {
+  actuatorStatus.textContent = message;
+  actuatorStatus.dataset.state = state;
+}
+
+function enqueueActuatorCommand(command, { keepalive = false } = {}) {
+  const sequence = actuatorCommandSequence + 1;
+  try { sessionStorage.setItem(actuatorSequenceKey, String(sequence)); }
+  catch { return Promise.reject(new Error('บันทึกลำดับคำสั่งใน session ไม่สำเร็จ')); }
+  actuatorCommandSequence = sequence;
+  return fetch('/api/actuator/commands', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ command, clientId: actuatorClientId, sequence }),
+    keepalive,
+  }).then(async (response) => {
+    let result = {};
+    try { result = await response.json(); } catch {}
+    if (response.status !== 202) {
+      throw new Error(result.error || `ส่งคำสั่งไม่สำเร็จ (HTTP ${response.status})`);
+    }
+    return result;
+  });
+}
+
+function startWaterHold(event) {
+  if (actuatorHoldActive) return;
+  if (event?.type === 'pointerdown') {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    actuatorPointerId = event.pointerId;
+    try { waterOpenButton.setPointerCapture(event.pointerId); } catch {}
+  }
+  actuatorHoldActive = true;
+  const epoch = ++actuatorEpoch;
+  waterOpenButton.setAttribute('aria-pressed', 'true');
+  setActuatorStatus('กำลังส่งคำสั่งเปิด…', 'pending');
+  enqueueActuatorCommand('open').then(() => {
+    if (actuatorHoldActive && epoch === actuatorEpoch) {
+      setActuatorStatus('ส่งคำสั่งเปิดเข้าคิวแล้ว · กดค้างได้ไม่เกิน 15 วินาที', 'queued');
+    }
+  }).catch((error) => {
+    if (!actuatorHoldActive || epoch !== actuatorEpoch) return;
+    actuatorHoldActive = false;
+    actuatorPointerId = null;
+    actuatorEpoch += 1;
+    waterOpenButton.setAttribute('aria-pressed', 'false');
+    const detail = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' : error.message;
+    setActuatorStatus(`${detail} · ส่งคำสั่งปิดเพื่อความปลอดภัย`, 'error');
+    enqueueActuatorCommand('close', { keepalive: true }).catch(() => undefined);
+  });
+}
+
+function releaseWater(reason = 'release') {
+  if (!actuatorHoldActive) return;
+  actuatorHoldActive = false;
+  actuatorPointerId = null;
+  const epoch = ++actuatorEpoch;
+  waterOpenButton.setAttribute('aria-pressed', 'false');
+  setActuatorStatus('กำลังส่งคำสั่งปิด…', 'pending');
+  enqueueActuatorCommand('close', { keepalive: reason === 'pagehide' }).then(() => {
+    if (epoch === actuatorEpoch && !actuatorHoldActive) setActuatorStatus('ส่งคำสั่งปิดเข้าคิวแล้ว', 'queued');
+  }).catch((error) => {
+    if (epoch === actuatorEpoch && !actuatorHoldActive) {
+      const detail = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' : error.message;
+      setActuatorStatus(`${detail} · Gateway จะตัดมอเตอร์อัตโนมัติไม่เกิน 15 วินาที`, 'error');
+    }
+  });
+}
+
+waterOpenButton.addEventListener('pointerdown', startWaterHold);
+waterOpenButton.addEventListener('pointerup', (event) => {
+  if (actuatorPointerId === null || event.pointerId === actuatorPointerId) releaseWater();
 });
-for (const eventName of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) {
-  $('water-open').addEventListener(eventName, () => setWaterState(false));
-}
+waterOpenButton.addEventListener('pointercancel', () => releaseWater());
+waterOpenButton.addEventListener('lostpointercapture', () => releaseWater());
+waterOpenButton.addEventListener('keydown', (event) => {
+  if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+    event.preventDefault();
+    startWaterHold();
+  }
+});
+waterOpenButton.addEventListener('keyup', (event) => {
+  if (event.key === ' ' || event.key === 'Enter') releaseWater();
+});
+waterOpenButton.addEventListener('blur', () => releaseWater());
+window.addEventListener('blur', () => releaseWater());
+window.addEventListener('pagehide', () => releaseWater('pagehide'));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseWater('pagehide');
+});
 document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', link.dataset.view === 'voice' ? '/voice' : link.dataset.view === 'tts' ? '/tts' : `/#${link.dataset.view}`); }));
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => { navigate(button.dataset.go); history.replaceState(null, '', `/#${button.dataset.go}`); }));
 navigate(location.pathname === '/voice' ? 'voice' : location.pathname === '/tts' ? 'tts' : location.hash.slice(1));

@@ -9,6 +9,7 @@
 #include <freertos/semphr.h>
 
 #include "drink_reminder.h"
+#include "actuator_control.h"
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
@@ -386,6 +387,7 @@ void uploadReadings(void*) {
 void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
   Serial.begin(115200);
+  beginActuatorControl();
 #if USE_DISPLAY
   beginDisplay();
   if (displayReady && xTaskCreate(runDisplay, "kaew-display", 4096, nullptr, TaskPriority::display, nullptr) != pdPASS) {
