@@ -65,6 +65,7 @@ test('manual actuator requires a live hold and discards expired or released runs
   assert.equal(lease.id, id);
   assert.equal(lease.command, 'hold');
   assert.ok(lease.expiresAt > Date.now());
+  assert.equal((await command('pulse')).status, 409, 'a pulse cannot interrupt a hold');
   assert.equal((await command('open', undefined, 'other-client')).status, 409);
   assert.equal((await command('renew', id, 'other-client')).status, 409);
 
@@ -104,4 +105,23 @@ test('manual actuator requires a live hold and discards expired or released runs
   assert.equal((await command('close', heldId)).status, 202);
   assert.equal((await heldPoll).status, 204, 'close wakes the waiting Gateway');
   assert.ok(Date.now() - closedAt < 500, 'close reaches the Gateway at once');
+
+  const pulsePoll = fetch(endpoint + '/next?since=idle', { headers: authorization });
+  pulsePoll.catch(() => {});
+  await setTimeout(100);
+  const pulseStartedAt = Date.now();
+  const pulse = await command('pulse');
+  const pulseAcceptedAt = Date.now();
+  assert.equal(pulse.status, 202);
+  const { id: pulseId, expiresAt } = await pulse.json();
+  assert.ok(expiresAt >= pulseStartedAt + 1000 && expiresAt <= pulseAcceptedAt + 1000);
+  const activePulse = await pulsePoll;
+  assert.equal(activePulse.status, 200);
+  assert.deepEqual(await activePulse.json(), { id: pulseId, command: 'hold', expiresAt });
+
+  assert.equal((await command('pulse')).status, 409, 'a second click cannot extend the pulse');
+  assert.equal((await command('open')).status, 409, 'hold cannot replace the pulse');
+  assert.equal((await command('renew', pulseId)).status, 409, 'a pulse cannot be renewed');
+  assert.equal((await fetch(endpoint + '/next?since=' + pulseId + '@' + expiresAt, { headers: authorization })).status, 204);
+  assert.equal((await next()).status, 204, 'an expired pulse cannot open the relay');
 });
