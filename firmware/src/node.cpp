@@ -154,7 +154,9 @@ void setup()
   Serial.println("TDS off (USE_TDS=0)");
 #endif
 #if USE_LEVEL
-  pinMode(LEVEL_PIN, INPUT);
+  // XKC-Y25-PNP drives the pin to VCC when wet and floats when dry, so the pin needs
+  // a pull-down or it reads HIGH forever.
+  pinMode(LEVEL_PIN, INPUT_PULLDOWN);
   levelEdges.reset(readLevelWet());
   attachInterrupt(digitalPinToInterrupt(LEVEL_PIN), onLevelEdge, CHANGE);
 #else
