@@ -211,3 +211,10 @@ body.theme-dark .stat-icon.mint{background:#1d3323;color:#9be3a5}
 body.theme-dark .stat-icon.peach{background:#3d2d20;color:#f0bd89}
 body.theme-dark .api-icon{background:#1d3323;color:#9be3a5}
 body.theme-dark .api-note code{background:#242629;color:#c4d89a}
+.actuator-actions{grid-template-columns:1fr}
+.actuator-status-row #actuator-status[data-state=error]{color:#bd403a}
+.actuator-status-row #actuator-status[data-state=queued]{color:#438c53}
+.actuator-status-row #actuator-status[data-state=pending]{color:#9b762b}
+.actuator-note{font-size:12px;line-height:1.5}
+body.theme-dark .actuator-status-row #actuator-status[data-state=error]{color:#ff938d}
+body.theme-dark .actuator-status-row #actuator-status[data-state=queued]{color:#9be3a5}
