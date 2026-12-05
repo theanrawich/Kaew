@@ -126,6 +126,20 @@ void updatePumpOutput() {
 }
 
 #if __has_include("gateway_wifi.h")
+// Wi-Fi signal strength: > -60 dBm good, -60..-75 fair, < -75 weak (uploads time out).
+void logWifiSignal() {
+  static uint32_t lastLoggedAt = 0;
+  const uint32_t now = millis();
+  if (now - lastLoggedAt < 10000) return;
+  lastLoggedAt = now;
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("WiFi | %s RSSI %d dBm, IP %s, DNS %s\n", WiFi.SSID().c_str(), WiFi.RSSI(),
+                  WiFi.localIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
+  } else {
+    Serial.printf("WiFi | not connected (status %d)\n", static_cast<int>(WiFi.status()));
+  }
+}
+
 QueueHandle_t hydrationRequests = nullptr;
 QueueHandle_t hydrationReplies = nullptr;
 
@@ -551,5 +565,8 @@ void loop() {
   updateHydration();
   updateReminder();
   readTemperature();
+#if __has_include("gateway_wifi.h")
+  logWifiSignal();
+#endif
   delay(1);
 }
