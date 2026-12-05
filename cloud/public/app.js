@@ -4,7 +4,7 @@ const savedTheme = localStorage.getItem('kaew-theme');
 if (savedTheme !== 'light') document.body.classList.add('theme-dark');
 function updateThemeToggle() {
   const dark = document.body.classList.contains('theme-dark');
-  themeToggle.textContent = dark ? '☀ สว่าง' : '☾ มืด';
+  themeToggle.textContent = dark ? '☀' : '☾';
   themeToggle.setAttribute('aria-label', dark ? 'เปลี่ยนเป็นธีมสว่าง' : 'เปลี่ยนเป็นธีมมืด');
 }
 updateThemeToggle();
@@ -12,6 +12,63 @@ themeToggle.addEventListener('click', () => {
   const dark = document.body.classList.toggle('theme-dark');
   localStorage.setItem('kaew-theme', dark ? 'dark' : 'light');
   updateThemeToggle();
+});
+const bodyDataForm = $('body-data-form');
+const bodyDataStatus = $('body-data-status');
+let bodyDataLoaded = false;
+let bodyDataBusy = false;
+
+function setBodyDataBusy(busy) {
+  bodyDataBusy = busy;
+  for (const control of bodyDataForm.elements) control.disabled = busy;
+}
+
+function setBodyDataStatus(message, state = '') {
+  bodyDataStatus.textContent = message;
+  bodyDataStatus.dataset.state = state;
+}
+
+async function loadBodyData() {
+  setBodyDataBusy(true);
+  setBodyDataStatus('กำลังโหลดข้อมูล…');
+  try {
+    const response = await fetch('/api/body-data');
+    if (!response.ok) throw new Error((await response.json()).error);
+    const measurement = await response.json();
+    bodyDataForm.elements.weight.value = measurement?.weight ?? '';
+    bodyDataForm.elements.height.value = measurement?.height ?? '';
+    bodyDataLoaded = true;
+    setBodyDataStatus('');
+  } catch (error) {
+    setBodyDataStatus(error instanceof TypeError ? 'โหลดข้อมูลไม่ได้ กรุณาลองใหม่' : error.message, 'error');
+  } finally {
+    setBodyDataBusy(false);
+  }
+}
+
+bodyDataForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (bodyDataBusy) return;
+  const bodyData = {
+    weight: bodyDataForm.elements.weight.valueAsNumber,
+    height: bodyDataForm.elements.height.valueAsNumber,
+  };
+  setBodyDataBusy(true);
+  setBodyDataStatus('กำลังบันทึก…');
+  try {
+    const response = await fetch('/api/body-data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bodyData),
+    });
+    if (!response.ok) throw new Error((await response.json()).error);
+    bodyDataLoaded = true;
+    setBodyDataStatus('บันทึกข้อมูลแล้ว', 'success');
+  } catch (error) {
+    setBodyDataStatus(error instanceof TypeError ? 'บันทึกข้อมูลไม่ได้ กรุณาลองใหม่' : error.message, 'error');
+  } finally {
+    setBodyDataBusy(false);
+  }
 });
 const formatTime = (value) => new Date(value).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'medium' });
 function renderTranscripts(items = []) {
@@ -322,14 +379,15 @@ function openSensorHistory() {
 
 let currentView = 'dashboard';
 function navigate(view) {
-  const nextView = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator'].includes(view) ? view : 'dashboard';
+  const nextView = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data'].includes(view) ? view : 'dashboard';
   if (currentView === 'actuator' && nextView !== 'actuator') releaseWater();
   currentView = nextView;
-  for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator']) $(`${page}-view`).classList.toggle('hidden', nextView !== page);
-  $('crumb').textContent = nextView === 'tts' ? 'Text To Speech' : nextView === 'management' ? 'Data Management' : nextView[0].toUpperCase() + nextView.slice(1);
+  for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data']) $(`${page}-view`).classList.toggle('hidden', nextView !== page);
+  $('crumb').textContent = nextView === 'tts' ? 'Text To Speech' : nextView === 'management' ? 'Data Management' : nextView === 'body-data' ? 'น้ำหนัก / ส่วนสูง' : nextView[0].toUpperCase() + nextView.slice(1);
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === nextView));
   syncVoicePolling(nextView === 'voice');
   if (nextView === 'sensor') openSensorHistory();
+  if (nextView === 'body-data' && !bodyDataLoaded && !bodyDataBusy) loadBodyData();
 }
 const actuatorClientIdKey = 'kaew-actuator-control-id';
 const actuatorSequenceKey = 'kaew-actuator-command-sequence';

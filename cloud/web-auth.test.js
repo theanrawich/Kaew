@@ -5,15 +5,40 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 
 test('Kaew requires a Supabase login for pages, data and web controls', async (t) => {
+  const measurements = new Map();
+  const accounts = new Map([
+    ['admin', 'ad122c01-a5d3-46e0-95f9-c455b5234911'],
+    ['second', '2bfc72f2-32de-4e63-816e-981ed33814b1'],
+  ]);
   const supabase = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/rest/v1/kaew_body_measurements') {
+      assert.equal(req.headers.apikey, 'test-publishable-key');
+      const owner = req.headers.authorization?.slice('Bearer token-'.length);
+      assert.ok(accounts.has(owner));
+      if (req.method === 'GET') {
+        const saved = measurements.get(owner);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(saved ? [saved] : []));
+      }
+      assert.equal(url.searchParams.get('on_conflict'), 'user_id');
+      assert.equal(req.headers.prefer, 'resolution=merge-duplicates,return=minimal');
+      const { user_id, weight, height } = await new Response(req).json();
+      assert.equal(user_id, accounts.get(owner));
+      measurements.set(owner, { weight, height });
+      res.writeHead(201);
+      return res.end();
+    }
     assert.equal(req.url, '/auth/v1/token?grant_type=password');
     assert.equal(req.headers.apikey, 'test-publishable-key');
     const { email, password } = await new Response(req).json();
-    assert.equal(email, 'admin@kaew-cloud.onrender.com');
+    const username = email.split('@')[0];
+    assert.ok(accounts.has(username));
     res.writeHead(password === 'incorrect' ? 400 : 200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       expires_in: 3600,
-      user: { app_metadata: { kaew_web: password === 'test-password' } },
+      access_token: 'token-' + username,
+      user: { id: accounts.get(username), app_metadata: { kaew_web: password === 'test-password' } },
     }));
   }).listen(0, '127.0.0.1');
   await once(supabase, 'listening');
@@ -42,10 +67,10 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   assert.equal((await request('/')).headers.get('location'), '/login');
   assert.equal((await request(diagram)).headers.get('location'), '/login?next=%2Farchify%2Fkaew.html');
   assert.equal((await request('/app.js')).status, 303);
-  for (const path of ['/api/voice', '/api/sensors', '/api/sensors/events', '/api/sensors/history']) {
+  for (const path of ['/api/voice', '/api/sensors', '/api/sensors/events', '/api/sensors/history', '/api/body-data']) {
     assert.equal((await request(path)).status, 401, path);
   }
-  for (const path of ['/api/actuator/commands', '/api/tts', '/api/sensors/clear']) {
+  for (const path of ['/api/actuator/commands', '/api/tts', '/api/sensors/clear', '/api/body-data']) {
     assert.equal((await request(path, { method: 'POST' })).status, 401, path);
   }
   assert.equal((await request('/api/tts/next')).status, 401);
@@ -54,11 +79,11 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   assert.equal((await request('/api/voice', { headers: gateway })).status, 401);
   assert.match(await (await request('/login')).text(), /autocomplete="current-password"/);
 
-  const login = (password, from = 'https://kaew-cloud.onrender.com', next = diagram) =>
+  const login = (password, from = 'https://kaew-cloud.onrender.com', next = diagram, username = 'ADMIN') =>
     request('/login', {
       method: 'POST',
       headers: { Origin: from },
-      body: new URLSearchParams({ username: 'ADMIN', password, next }),
+      body: new URLSearchParams({ username, password, next }),
     });
   assert.equal((await login('test-password', 'https://other.example')).status, 403);
   assert.equal((await login('incorrect')).status, 401);
@@ -77,6 +102,22 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
     headers: { ...headers, Origin: 'https://other.example' },
   })).status, 403);
   assert.equal((await login('test-password', headers.Origin, '//other.example')).headers.get('location'), '/');
+  const bodyDataPath = '/api/body-data';
+  const saveBodyData = (data) => request(bodyDataPath, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  assert.equal(await (await request(bodyDataPath, { headers })).json(), null);
+  assert.equal((await saveBodyData({ weight: 64.55, height: 172 })).status, 400);
+  assert.equal((await saveBodyData({ weight: 64.5, height: 172 })).status, 204);
+  assert.equal((await saveBodyData({ weight: 65, height: 172.1 })).status, 204);
+  assert.deepEqual(await (await request(bodyDataPath, { headers })).json(), { weight: 65, height: 172.1 });
   assert.equal((await request('/logout', { method: 'POST', headers })).status, 303);
+  assert.equal((await request(bodyDataPath, { headers })).status, 401);
+  const second = await login('test-password', headers.Origin, '/', 'second');
+  assert.equal(second.status, 303);
+  const secondHeaders = { Cookie: second.headers.get('set-cookie').split(';')[0] };
+  assert.equal(await (await request(bodyDataPath, { headers: secondHeaders })).json(), null);
   assert.equal((await request('/api/voice', { headers })).status, 401);
 });

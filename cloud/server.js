@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createBodyDataApi } from './body-data-api.js';
 import { createSensorApi } from './sensor-api.js';
 import { createReminderApi } from './reminder-api.js';
 import { createHydrationApi } from './hydration-api.js';
@@ -111,6 +112,7 @@ function authorizeDevice(req, res) {
   return true;
 }
 
+const bodyDataApi = createBodyDataApi({ send, readBody });
 const sensorApi = createSensorApi({ send, readBody, authorizeDevice });
 const receiveReminder = createReminderApi({
   token: process.env.KAEW_TELEGRAM_TOKEN?.trim(),
@@ -222,6 +224,9 @@ const server = http.createServer(async (req, res) => {
       return send(res, 401, { error: 'กรุณาเข้าสู่ระบบ' });
     }
     if (isPost && !sameOrigin(req)) return send(res, 403, { error: 'คำขอไม่ได้มาจากเว็บไซต์ Kaew' });
+    if (url.pathname === '/api/body-data' && (isPost || req.method === 'GET')) {
+      return bodyDataApi(req, res, session);
+    }
     if (url.pathname === '/api/sensors/events' && req.method === 'GET') {
       session.streams.add(res);
       res.on('close', () => session.streams.delete(res));
