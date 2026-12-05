@@ -164,7 +164,8 @@ body.theme-dark .data-management-dialog .secondary-button:hover { background: #3
   .header-right { gap: 10px; }
   .theme-toggle { white-space: nowrap; }
 }
-.theme-toggle{display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid #dfe4dc;border-radius:9px;background:#fff;color:#4c5548;font:inherit;font-size:19px;line-height:1;cursor:pointer}.theme-toggle:hover{background:#f1f5e9}
+.theme-toggle{padding:7px 10px;border:1px solid #dfe4dc;border-radius:9px;background:#fff;color:#4c5548;font:inherit;font-size:11px;cursor:pointer}.theme-toggle:hover{background:#f1f5e9}
+#theme-toggle{display:grid;place-items:center;width:40px;height:40px;padding:0;font-size:19px;line-height:1}
 body.theme-dark{color-scheme:dark;--bg:#111214;--surface:#1b1d20;--border:#34373b;--text:#f1f1ef;--muted:#a4a6a8;--accent:#69c779;--accent-soft:#1d3323;background:var(--bg);color:var(--text)}
 body.theme-dark .sidebar,body.theme-dark header,body.theme-dark .panel,body.theme-dark .stat-card,body.theme-dark .voice-toolbar,body.theme-dark .transcript-card,body.theme-dark .tts-panel,body.theme-dark .tts-info,body.theme-dark .weight-card,body.theme-dark .data-management-dialog{background:var(--surface);color:var(--text);border-color:var(--border)}
 body.theme-dark header{background:#17181a}body.theme-dark .brand,body.theme-dark .crumb b,body.theme-dark .heading h1,body.theme-dark .section-title h3,body.theme-dark .panel-heading h3,body.theme-dark .voice-toolbar-copy b,body.theme-dark .management-panel h2{color:var(--text)}

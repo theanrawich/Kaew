@@ -92,7 +92,13 @@ export async function handleLogin(req, res, url, readBody) {
     endSession(sessionId(req));
     const id = randomBytes(32).toString('base64url');
     const timer = setTimeout(() => endSession(id), lifetime * 1000).unref();
-    sessions.set(id, { expiresAt: Date.now() + lifetime * 1000, timer, streams: new Set() });
+    sessions.set(id, {
+      expiresAt: Date.now() + lifetime * 1000,
+      timer,
+      streams: new Set(),
+      userId: result.user.id,
+      accessToken: result.access_token,
+    });
     setCookie(res, id, lifetime);
     res.writeHead(303, { Location: next });
     res.end();

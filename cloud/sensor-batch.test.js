@@ -10,7 +10,15 @@ import test from 'node:test';
 test('sensor API persists authenticated batches, validates replays and reloads history after restart', async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
-  await db.exec('create role anon; create role authenticated; create role service_role;');
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role;
+    create schema auth;
+    create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+    create function auth.jwt() returns jsonb language sql stable as $$ select null::jsonb $$;
+  `);
   const migrations = new URL('../supabase/migrations/', import.meta.url);
   for (const file of (await readdir(migrations)).filter((file) => file.endsWith('.sql')).sort()) {
     await db.exec(await readFile(new URL(file, migrations), 'utf8'));

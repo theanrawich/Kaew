@@ -122,7 +122,6 @@
           <h1>Actuator<span>.</span></h1>
           <p>กดค้างเพื่อเปิดน้ำ ปล่อยเพื่อปิด</p>
         </div>
-        <div class="voice-live"><i></i><span>พร้อมควบคุม</span></div>
       </div>
       <article class="panel actuator-panel">
         <div class="actuator-status-row">
@@ -137,12 +136,12 @@
       <footer>KAЕW DEVICE CONSOLE <span>MANUAL ACTUATOR</span></footer>
     </section>
     <section class="page body-data-page hidden" id="body-data-view">
-      <div class="heading"><div><div class="eyebrow">ข้อมูลส่วนบุคคล</div><h1>น้ำหนัก / ส่วนสูง<span>.</span></h1><p>กรอกข้อมูลน้ำหนักและส่วนสูงของคุณ</p></div><div class="voice-live"><i></i><span>บันทึกในเบราว์เซอร์</span></div></div>
+      <div class="heading"><div><div class="eyebrow">ข้อมูลส่วนบุคคล</div><h1>น้ำหนัก / ส่วนสูง<span>.</span></h1><p>กรอกข้อมูลน้ำหนักและส่วนสูงของคุณ</p></div><div class="voice-live"><i></i><span>บันทึกในบัญชี Kaew</span></div></div>
       <section class="panel body-data-panel" aria-label="กรอกน้ำหนักและส่วนสูง">
-        <form id="body-data-form" class="body-data-form">
-          <label class="body-data-field" for="body-weight"><span>น้ำหนัก</span><span class="body-data-input"><input id="body-weight" name="weight" type="number" min="0.1" step="0.1" inputmode="decimal" placeholder="เช่น 60" required><span>กก.</span></span></label>
-          <label class="body-data-field" for="body-height"><span>ส่วนสูง</span><span class="body-data-input"><input id="body-height" name="height" type="number" min="0.1" step="0.1" inputmode="decimal" placeholder="เช่น 165" required><span>ซม.</span></span></label>
-          <div class="body-data-actions"><p id="body-data-status" role="status" aria-live="polite"></p><button class="primary" type="submit">Save</button></div>
+        <form id="body-data-form" class="body-data-form" autocomplete="off">
+          <label class="body-data-field" for="body-weight"><span>น้ำหนัก</span><span class="body-data-input"><input id="body-weight" name="weight" type="number" min="0.1" max="999.9" step="0.1" inputmode="decimal" placeholder="เช่น 60" required><span>กก.</span></span></label>
+          <label class="body-data-field" for="body-height"><span>ส่วนสูง</span><span class="body-data-input"><input id="body-height" name="height" type="number" min="0.1" max="999.9" step="0.1" inputmode="decimal" placeholder="เช่น 165" required><span>ซม.</span></span></label>
+          <div class="body-data-actions"><p id="body-data-status" role="status" aria-live="polite"></p><button class="primary" type="submit">บันทึก</button></div>
         </form>
       </section>
       <footer>KAЕW DEVICE CONSOLE <span>ข้อมูลส่วนบุคคล</span></footer>
