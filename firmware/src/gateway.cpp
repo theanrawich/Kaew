@@ -13,6 +13,7 @@
 #include "hydration_client.h"
 #include "hydration_cycle.h"
 #include "microphone_capture.h"
+#include "sensor_deadband.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
 #include "speaker_playback.h"
@@ -320,10 +321,16 @@ float lastTemperatureC = defaultWaterTempC;
 uint32_t lastTemperatureAt = 0;
 bool haveTemperature = false;
 
+SensorDeadband deadband;  // Guarded by queueMutex.
+
 void enqueue(SensorKind sensor, float value) {
   if (!queueMutex) return;
   const auto now = std::time(nullptr);
   xSemaphoreTake(queueMutex, portMAX_DELAY);
+  if (!deadband.shouldSend(sensor, value, millis())) {
+    xSemaphoreGive(queueMutex);
+    return;
+  }
   const auto result = outbox.append(sensor, value, now >= 1700000000 ? now : 0);
   xSemaphoreGive(queueMutex);
   if (result == QueueAppend::DroppedOldest) {
