@@ -26,6 +26,7 @@ inline SensorLabel labelFor(SensorKind sensor) {
 #include <WiFiClientSecure.h>
 #include <ctime>
 #include <cstring>
+#include "cloud_dns.h"
 #include "gateway_wifi.h"
 #include "render_ca.h"
 
@@ -65,7 +66,7 @@ inline int publishDrinkReminder(uint64_t sequence) {
   char payload[50];
   snprintf(payload, sizeof(payload), "{\"eventId\":\"%s\"}", id);
 
-  if (!sensorRequest.begin(sensorClient, reminderEndpoint)) return -1;
+  if (!ensureCloudDns() || !sensorRequest.begin(sensorClient, reminderEndpoint)) return -1;
   sensorRequest.addHeader("Content-Type", "application/json");
   sensorRequest.addHeader("Authorization", String("Bearer ") + sensorDeviceToken);
   const int status = sensorRequest.POST(reinterpret_cast<uint8_t*>(payload), strlen(payload));
@@ -128,6 +129,11 @@ inline bool publishSensorBatch(const SensorReading* batch, size_t count) {
     return false;
   }
 
+  if (!ensureCloudDns()) {
+    uploadFailed = true;
+    lastUploadFailureMs = millis();
+    return false;
+  }
   if (!sensorRequest.begin(sensorClient, sensorEndpoint)) {
     Serial.println("Could not initialize sensor HTTPS request");
     uploadFailed = true;
@@ -161,6 +167,8 @@ inline void beginSensorPublisher() {
   if (!sensorDeviceToken[0]) Serial.println("Sensor upload disabled: configure KAEW_DEVICE_TOKEN");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
+  // Modem sleep can drop DNS replies and TLS packets while the link looks fine.
+  WiFi.setSleep(false);
   // The router's DHCP DNS sometimes fails ("DNS Failed for kaew-cloud.onrender.com").
   // DHCP overwrites DNS on every lease, so force public DNS after each IP assignment.
   WiFi.onEvent([](arduino_event_t*) {

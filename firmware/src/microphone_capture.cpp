@@ -8,6 +8,7 @@
 #include <time.h>
 #include <cmath>
 #include <new>
+#include "cloud_dns.h"
 #include "render_ca.h"
 #if __has_include("gateway_wifi.h")
 #include "gateway_wifi.h"
@@ -145,6 +146,10 @@ void sendWav(Clip &clip) {
   http.setConnectTimeout(timeoutMs);
   http.setTimeout(65000);  // Cloud allows 60 s for Typhoon.
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!ensureCloudDns()) {
+    Serial.println(label + "Cloud host not resolved; skipping STT upload.");
+    return;
+  }
   if (!http.begin(client, endpoint)) {
     Serial.println(label + "Unable to initialize STT request.");
     return;
