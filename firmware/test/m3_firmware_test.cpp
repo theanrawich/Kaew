@@ -243,7 +243,60 @@ void convertsTdsVoltageWithGatewayTemperature() {
   assert(tdsPpmFromVoltage(0.0f, 25.0f) == 0.0f);
 }
 
+void feed(SensorUartReader& parser, const char* frame, uint8_t& node, SensorKind& kind, float& value, bool& parsed) {
+  parsed = false;
+  for (const char* c = frame; *c; ++c) parsed = parser.push(*c, node, kind, value);
+}
+
+void carriesNodeIdsInUartFrames() {
+  SensorUartReader parser;
+  uint8_t node = 0;
+  SensorKind kind{};
+  float value = 0;
+  bool parsed = false;
+
+  char frame[48];
+  snprintf(frame, sizeof(frame), sensorUartFormat, 7u, static_cast<int>(SensorKind::Weight), 12.5f);
+  assert(std::strcmp(frame, "K2,7,W,12.500\n") == 0);
+  feed(parser, frame, node, kind, value, parsed);
+  assert(parsed && node == 7 && kind == SensorKind::Weight && value == 12.5f);
+
+  feed(parser, "K2,250,L,1\n", node, kind, value, parsed);
+  assert(parsed && node == 250 && kind == SensorKind::WaterLevel && value == 1);
+
+  // Old K1 frames from firmware without an ID are treated as the original node.
+  node = 99;
+  feed(parser, "K1,V,1.250\n", node, kind, value, parsed);
+  assert(parsed && node == legacyNodeId && kind == SensorKind::TdsVoltage);
+
+  // The gateway (0), out-of-range, missing and malformed IDs are rejected.
+  for (const char* bad : {"K2,0,T,1\n", "K2,251,T,1\n", "K2,-1,T,1\n", "K2,,T,1\n", "K2,x,T,1\n",
+                          "K2,3T,1\n", "K2,3,\n", "K2,3,T\n", "K2,3,C,25\n", "K2,3,L,2\n"}) {
+    node = 42;
+    feed(parser, bad, node, kind, value, parsed);
+    assert(!parsed && node == 42);
+  }
+}
+
+void keepsNodeIdsInTheFlashQueueAndReadsOldRecordsAsGateway() {
+  TestFlash flash(2);
+  SensorQueue queue(flash);
+  assert(queue.begin());
+  assert(queue.append(SensorKind::Tds, 410, 1800000000, 3) == QueueAppend::Stored);
+  assert(queue.append(SensorKind::Temperature, 24, 1800000001) == QueueAppend::Stored);
+  SensorReading batch[2]{};
+  assert(queue.peekBatch(batch, 2) == 2);
+  assert(batch[0].nodeId == 3 && batch[1].nodeId == gatewayNodeId);
+
+  SensorQueue recovered(flash);
+  assert(recovered.begin());
+  assert(recovered.peekBatch(batch, 2) == 2);
+  assert(batch[0].nodeId == 3 && batch[0].sensor == SensorKind::Tds && batch[1].nodeId == gatewayNodeId);
+}
+
 int main() {
+  carriesNodeIdsInUartFrames();
+  keepsNodeIdsInTheFlashQueueAndReadsOldRecordsAsGateway();
   replaysOnlyUnacknowledgedReadingsAfterRestart();
   flashEraseStartsANewSequenceButRestartKeepsPendingIds();
   retainsLatestReadingsWhenFullAcrossFlashWrapAndRestart();

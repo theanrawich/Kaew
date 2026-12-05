@@ -48,7 +48,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
         kaew_store_sensor_batch: [input.batch, input.render_received_at],
         kaew_sensor_snapshot: [input.include_history],
         kaew_clear_sensor_data: [],
-        kaew_sensor_history: [input.sensor_filter, input.from_time, input.to_time, input.before_time, input.before_ordinal, input.page_size],
+        kaew_sensor_history: [input.sensor_filter, input.from_time, input.to_time, input.before_time, input.before_ordinal, input.page_size, input.node_filter ?? null],
       };
       assert.ok(Object.hasOwn(methods, name));
       if (name === 'kaew_store_sensor_batch' && releaseWrite) await releaseWrite;
@@ -268,6 +268,40 @@ test('sensor API persists authenticated batches, validates replays and reloads h
       assert.equal(resumed.count, 1);
       assert.ok(resumed.revision > cleared.revision);
       assert.equal(resumed.latest.id, fresh.id);
+
+      // Node IDs: a gateway that sends none is node 0; sensor nodes are told apart end to end.
+      assert.equal(resumed.latest.nodeId, 0);
+      assert.deepEqual(resumed.nodes, [0]);
+      const nodeReadings = [
+        { id: 'gw1-201', nodeId: 2, sensor: 'tds', value: 210, unit: 'ppm', measuredAt: null },
+        { id: 'gw1-202', nodeId: 2, sensor: 'water_level', value: 0, unit: '', measuredAt: null },
+        { id: 'gw1-203', nodeId: 3, sensor: 'tds', value: 330, unit: 'ppm', measuredAt: null },
+      ];
+      assert.equal((await post({ readings: nodeReadings })).status, 201);
+      const withNodes = await readSnapshotEvent();
+      assert.deepEqual(withNodes.nodes, [0, 2, 3]);
+      assert.equal(withNodes.latestByNode[2].TDS.value, 210);
+      assert.equal(withNodes.latestByNode[3].TDS.value, 330);
+      assert.equal(withNodes.latestByNode[0].TDS.value, 88);
+      assert.equal(withNodes.latestByNode[2]['Water Level'].nodeId, 2);
+      assert.equal(withNodes.latestBySensor.TDS.value, 330);  // newest across nodes
+
+      const history = async (query) => (await fetch(endpoint + '/history?' + query, { headers: webHeaders })).json();
+      const range = 'from=2020-01-01T00:00:00Z&to=2100-01-01T00:00:00Z';
+      assert.deepEqual((await history(range + '&node=2')).readings.map(({ id }) => id).sort(), ['gw1-201', 'gw1-202']);
+      assert.deepEqual((await history(range + '&node=3&sensor=tds')).readings.map(({ nodeId }) => nodeId), [3]);
+      assert.deepEqual((await history(range + '&node=0')).readings.map(({ id }) => id), ['gw1-173']);
+      assert.equal((await history(range)).readings.length, 4);
+      for (const node of ['251', '-1', 'abc', '01', '']) {
+        assert.equal((await fetch(endpoint + '/history?node=' + node, { headers: webHeaders })).status, 400, node);
+      }
+
+      // The same ID cannot be reused for a different node, and bad node IDs are rejected.
+      assert.equal((await post({ readings: [{ ...nodeReadings[0], nodeId: 3 }] })).status, 409);
+      assert.equal((await post({ readings: nodeReadings.slice(0, 1) })).status, 201);
+      for (const nodeId of [251, -1, 1.5, '2', null]) {
+        assert.equal((await post({ readings: [{ ...nodeReadings[0], id: 'gw1-290', nodeId }] })).status, 400, String(nodeId));
+      }
     } finally {
       holdWriteResponse = undefined;
       releaseResponse();

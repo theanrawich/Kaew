@@ -320,15 +320,15 @@ bool haveTemperature = false;
 
 SensorDeadband deadband;  // Guarded by queueMutex.
 
-void enqueue(SensorKind sensor, float value) {
+void enqueue(SensorKind sensor, float value, uint8_t nodeId = gatewayNodeId) {
   if (!queueMutex) return;
   const auto now = std::time(nullptr);
   xSemaphoreTake(queueMutex, portMAX_DELAY);
-  if (!deadband.shouldSend(sensor, value, millis())) {
+  if (!deadband.shouldSend(sensor, value, millis(), nodeId)) {
     xSemaphoreGive(queueMutex);
     return;
   }
-  const auto result = outbox.append(sensor, value, now >= 1700000000 ? now : 0);
+  const auto result = outbox.append(sensor, value, now >= 1700000000 ? now : 0, nodeId);
   xSemaphoreGive(queueMutex);
   if (result == QueueAppend::DroppedOldest) {
     Serial.println("Sensor Flash queue full: dropped oldest reading");
@@ -338,11 +338,11 @@ void enqueue(SensorKind sensor, float value) {
 }
 
 // The node sends the raw probe voltage; compensate it with the gateway's own water temperature.
-void handleTdsVoltage(float voltage) {
+void handleTdsVoltage(float voltage, uint8_t nodeId) {
   const float waterTempC = lastTemperatureC;
   const float ppm = tdsPpmFromVoltage(voltage, waterTempC);
   if (!validSensorValue(SensorKind::Tds, ppm)) return;
-  enqueue(SensorKind::Tds, ppm);
+  enqueue(SensorKind::Tds, ppm, nodeId);
   Serial.printf("Node UART | tds_v = %.3f V @ %.1f C (%s) -> %.1f ppm\n", voltage, waterTempC,
                 haveTemperature ? "measured" : "default", ppm);
 }
@@ -350,16 +350,17 @@ void handleTdsVoltage(float voltage) {
 void readNodeUart() {
   // Limit each pass so a noisy UART can't starve the local temperature sensor.
   for (int i = 0; i < 256 && Serial1.available(); ++i) {
+    uint8_t nodeId;
     SensorKind sensor;
     float value;
-    if (nodeInput.push(static_cast<char>(Serial1.read()), sensor, value)) {
+    if (nodeInput.push(static_cast<char>(Serial1.read()), nodeId, sensor, value)) {
       if (sensor == SensorKind::TdsVoltage) {
-        handleTdsVoltage(value);
+        handleTdsVoltage(value, nodeId);
         continue;
       }
       if (sensor == SensorKind::Weight) processCupWeight(value, millis());
-      enqueue(sensor, value);
-      Serial.printf("Node UART | %s = %.3f\n", labelFor(sensor).name, value);
+      enqueue(sensor, value, nodeId);
+      Serial.printf("Node UART | node %u %s = %.3f\n", static_cast<unsigned>(nodeId), labelFor(sensor).name, value);
     }
   }
 }

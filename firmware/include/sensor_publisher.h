@@ -86,6 +86,7 @@ inline bool encodeSensorBatch(const SensorReading* batch, size_t count, String& 
 
     JsonObject item = readings.add<JsonObject>();
     item["id"] = id;
+    item["nodeId"] = reading.nodeId;
     item["sensor"] = label.name;
     item["unit"] = label.unit;
     item["value"] = reading.value;

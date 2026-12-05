@@ -13,9 +13,14 @@ function validTime(value) {
     new Date(milliseconds).toISOString() === (value.length === 20 ? value.replace('Z', '.000Z') : value);
 }
 
+// 0 is the gateway itself; sensor nodes use 1..250. A missing ID means an older gateway: node 0.
+const maxNodeId = 250;
+const validNodeId = (value) => Number.isInteger(value) && value >= 0 && value <= maxNodeId;
+
 function readingForDashboard(row) {
   return {
     id: row.id,
+    nodeId: row.node_id ?? 0,
     sensor: sensorTypes.get(row.sensor).label,
     value: row.value,
     unit: row.unit,
@@ -24,14 +29,30 @@ function readingForDashboard(row) {
   };
 }
 
+// Newest first by receive time; the identity ordinal breaks ties between rows stored in one batch.
+const newerRow = (a, b) => !a || Date.parse(a.received_at) < Date.parse(b.received_at) ||
+  (Date.parse(a.received_at) === Date.parse(b.received_at) && Number(a.ordinal) < Number(b.ordinal));
+
 function dashboardSnapshot(snapshot) {
-  const latestBySensor = Object.fromEntries(snapshot.latest_by_sensor.map((row) => [
-    sensorTypes.get(row.sensor).label, readingForDashboard(row),
-  ]));
+  // latestBySensor: the newest reading of each sensor from any node.
+  // latestByNode: the newest reading of each sensor, per node.
+  const newest = new Map();
+  const latestBySensor = {};
+  const latestByNode = {};
+  for (const row of snapshot.latest_by_sensor) {
+    const reading = readingForDashboard(row);
+    if (newerRow(newest.get(reading.sensor), row)) {
+      newest.set(reading.sensor, row);
+      latestBySensor[reading.sensor] = reading;
+    }
+    (latestByNode[reading.nodeId] ??= {})[reading.sensor] = reading;
+  }
   return {
     revision: Number(snapshot.revision ?? 0),
     latest: snapshot.latest ? readingForDashboard(snapshot.latest) : null,
     latestBySensor,
+    latestByNode,
+    nodes: (snapshot.nodes ?? []).map(Number),
     count: snapshot.count,
   };
 }
@@ -62,11 +83,13 @@ async function rpc(name, data) {
 
 function parseHistoryQuery(params) {
   const sensor = params.get('sensor');
+  const node = params.get('node');
   const from = params.get('from');
   const to = params.get('to');
   const limit = params.get('limit') ?? '100';
   const cursor = params.get('cursor');
-  if ((sensor !== null && !sensorTypes.has(sensor)) || (from !== null && !validTime(from)) ||
+  if ((sensor !== null && !sensorTypes.has(sensor)) || (node !== null && !/^(?:0|[1-9]\d{0,2})$/.test(node)) ||
+      (node !== null && Number(node) > maxNodeId) || (from !== null && !validTime(from)) ||
       (to !== null && !validTime(to)) || (from && to && Date.parse(from) >= Date.parse(to)) ||
       !/^(?:[1-9]\d?|100)$/.test(limit)) return null;
   let beforeTime = null;
@@ -80,6 +103,7 @@ function parseHistoryQuery(params) {
   }
   return {
     sensor_filter: sensor,
+    node_filter: node === null ? null : Number(node),
     from_time: from,
     to_time: to,
     before_time: beforeTime,
@@ -118,18 +142,19 @@ export function createSensorApi({ send, readBody, authorizeDevice }) {
     const pending = new Map();
     const acceptedIds = [];
     for (const reading of body.readings) {
-      const { id, sensor, value, unit, measuredAt } = reading ?? {};
+      const { id, sensor, value, unit, measuredAt, nodeId = 0 } = reading ?? {};
       const type = sensorTypes.get(sensor);
-      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) ||
+      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || !validNodeId(nodeId) ||
           !type || unit !== type.unit || !Number.isFinite(value) || (measuredAt !== null && !validTime(measuredAt))) {
         return send(res, 400, { error: 'ข้อมูลใน readings ไม่ถูกต้อง' });
       }
       const measured = measuredAt === null ? null : new Date(measuredAt).toISOString();
       const previous = pending.get(id);
-      if (previous && (previous.sensor !== sensor || previous.value !== value || previous.measured_at !== measured)) {
+      if (previous && (previous.node_id !== nodeId || previous.sensor !== sensor || previous.value !== value ||
+          previous.measured_at !== measured)) {
         return conflict(res);
       }
-      if (!previous) pending.set(id, { id, sensor, unit, value, measured_at: measured });
+      if (!previous) pending.set(id, { id, node_id: nodeId, sensor, unit, value, measured_at: measured });
       acceptedIds.push(id);
     }
 
