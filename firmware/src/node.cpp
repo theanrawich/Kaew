@@ -21,10 +21,11 @@ namespace
   uint32_t lastSensorSampleAt = 0;
 
 #if USE_TDS
-  constexpr int tdsSampleCount = 30;
+  constexpr int tdsSampleCount = 50;
+  constexpr float tdsVref = 3.3f;
   constexpr uint32_t tdsSampleIntervalMs = 40;
   constexpr uint32_t tdsReportIntervalMs = 800;
-  int tdsSamplesMv[tdsSampleCount];
+  int tdsSamplesRaw[tdsSampleCount];
   int nextTdsSample = 0;
   uint32_t lastTdsSampleAt = 0;
   uint32_t lastTdsReportAt = 0;
@@ -111,7 +112,7 @@ namespace
     if (now - lastTdsSampleAt >= tdsSampleIntervalMs)
     {
       lastTdsSampleAt = now;
-      tdsSamplesMv[nextTdsSample] = analogReadMilliVolts(TDS_PIN);
+      tdsSamplesRaw[nextTdsSample] = analogRead(TDS_PIN);
       nextTdsSample = (nextTdsSample + 1) % tdsSampleCount;
     }
 
@@ -119,7 +120,8 @@ namespace
       return;
 
     lastTdsReportAt = now;
-    const float voltage = getMedianNum(tdsSamplesMv, tdsSampleCount) / 1000.0f;
+    // ADC 12-bit (0-4095) -> แรงดัน
+    const float voltage = getMedianNum(tdsSamplesRaw, tdsSampleCount) * tdsVref / 4096.0f;
     Serial.printf("tds_v=%.3f\n", voltage);
     if (validSensorValue(SensorKind::TdsVoltage, voltage))
       Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::TdsVoltage), voltage);
@@ -143,9 +145,9 @@ void setup()
 #if USE_TDS
   pinMode(TDS_PIN, INPUT);
   analogSetPinAttenuation(TDS_PIN, ADC_11db);
-  for (int &sampleMv : tdsSamplesMv)
+  for (int &sampleRaw : tdsSamplesRaw)
   {
-    sampleMv = analogReadMilliVolts(TDS_PIN);
+    sampleRaw = analogRead(TDS_PIN);
     delay(5);
   }
 #else

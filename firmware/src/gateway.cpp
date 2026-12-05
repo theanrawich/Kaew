@@ -315,10 +315,7 @@ constexpr uint32_t temperatureIntervalMs = 1000;
 constexpr uint32_t temperatureConversionMs = 750;  // DS18B20 12-bit conversion time
 uint32_t temperatureRequestedAt = 0;
 bool temperaturePending = false;
-constexpr uint32_t temperatureMaxAgeMs = 10000;  // older than this, TDS falls back to 25 C
-constexpr float defaultWaterTempC = 25.0f;
-float lastTemperatureC = defaultWaterTempC;
-uint32_t lastTemperatureAt = 0;
+float lastTemperatureC = 25.0f;  // latest DS18B20 reading; 25 C only until the first one arrives
 bool haveTemperature = false;
 
 SensorDeadband deadband;  // Guarded by queueMutex.
@@ -342,13 +339,12 @@ void enqueue(SensorKind sensor, float value) {
 
 // The node sends the raw probe voltage; compensate it with the gateway's own water temperature.
 void handleTdsVoltage(float voltage) {
-  const bool fresh = haveTemperature && millis() - lastTemperatureAt <= temperatureMaxAgeMs;
-  const float waterTempC = fresh ? lastTemperatureC : defaultWaterTempC;
+  const float waterTempC = lastTemperatureC;
   const float ppm = tdsPpmFromVoltage(voltage, waterTempC);
   if (!validSensorValue(SensorKind::Tds, ppm)) return;
   enqueue(SensorKind::Tds, ppm);
   Serial.printf("Node UART | tds_v = %.3f V @ %.1f C (%s) -> %.1f ppm\n", voltage, waterTempC,
-                fresh ? "measured" : "default", ppm);
+                haveTemperature ? "measured" : "default", ppm);
 }
 
 void readNodeUart() {
@@ -378,7 +374,6 @@ void readTemperature() {
     const float celsius = temperature.getTempCByIndex(0);
     if (validSensorValue(SensorKind::Temperature, celsius)) {
       lastTemperatureC = celsius;
-      lastTemperatureAt = now;
       haveTemperature = true;
       enqueue(SensorKind::Temperature, celsius);
       Serial.printf("Temperature | %.2f C\n", celsius);
