@@ -231,7 +231,7 @@ bool startMicrophoneCapture() {
       if (xTaskCreatePinnedToCore(uploadClips, "stt_upload", 8192, nullptr, TaskPriority::upload,
                                   &uploader, 0) == pdPASS) {
         if (xTaskCreatePinnedToCore(acquireMicrophone, "kaew-mic", 4096, nullptr, TaskPriority::mic,
-                                    nullptr, 0) == pdPASS) {
+                                    nullptr, TaskPriority::micCore) == pdPASS) {
           Serial.println("Calibrating microphone background noise.");
           return true;
         }
