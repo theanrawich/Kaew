@@ -14,11 +14,27 @@ Render accepts Gateway batches at the existing HTTPS endpoint, writes them to Su
 | --- | --- |
 | `SUPABASE_URL` | Supabase Project URL |
 | `SUPABASE_SECRET_KEY` | Supabase secret API key |
+| `SUPABASE_PUBLISHABLE_KEY` | Supabase publishable API key for website sign-in |
 | `KAEW_DEVICE_TOKEN` | Newly generated, random shared Gateway token |
 
 Copy [the firmware example](../firmware/include/gateway_wifi.example.h) to `firmware/include/gateway_wifi.h` and set the Wi-Fi details and the same `KAEW_DEVICE_TOKEN` as on Render. Store the Supabase secret only on Render. Never reuse a device token from Git history.
 
 After applying the migration, coordinate the Render deployment and Gateway flash so the firmware and server use the same device token. Old firmware does not send the token with sensor uploads. The Gateway keeps retrying unacknowledged batches within the capacity of its Flash queue.
+
+## Provision a website account
+
+Create a user under **Authentication → Users** in the Supabase dashboard and select **Auto Confirm User**. Use `username@kaew-cloud.onrender.com` as the email and set the user's password in Supabase. Usernames use 1–32 lowercase ASCII letters, digits, underscores, or hyphens and start with a letter or digit. Kaew displays a username field and uses the prefix before `@` to sign in.
+
+Grant website access using the Auth Admin API or SQL Editor. Replace the email with the account you created.
+
+```sql
+update auth.users
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"kaew_web": true}'::jsonb
+where email = 'username@kaew-cloud.onrender.com'
+  and email_confirmed_at is not null;
+```
+
+The web session lives in the Kaew server for up to one hour or until logout or a server restart. Removing the user's website access in Supabase blocks new sign-ins. Existing Kaew sessions expire within the hour.
 
 ## Verify the demo
 

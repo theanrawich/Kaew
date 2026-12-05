@@ -3,6 +3,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createSensorApi } from './sensor-api.js';
 import { createReminderApi } from './reminder-api.js';
 import { createHydrationApi } from './hydration-api.js';
+import { handleLogin, handleLogout, redirectToLogin, sameOrigin, webSession } from './web-auth.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,16 @@ const actuatorClientSequenceTtlMs = 60 * 60 * 1000;
 let ttsPending = 0;
 const ttsWavHeaderBytes = 44;
 const maxTtsWavBytes = 4 * 1024 * 1024;
+const gatewayRoutes = new Set([
+  'POST /api/sensors',
+  'POST /api/hydration/decision',
+  'POST /api/reminders/drink',
+  'POST /api/stt/typhoon',
+  'GET /api/tts/next',
+  'POST /api/tts/ack',
+  'GET /api/actuator/next',
+  'POST /api/actuator/ack',
+]);
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' });
@@ -189,10 +200,34 @@ async function synthesizeEdgeWav(text, voice, volume) {
   return Buffer.concat([wavHeader, pcm]);
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }); return res.end(); }
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  if (url.pathname === '/api/sensors/events' && req.method === 'GET') return sensorApi.openStream(res);
+  const url = new URL(req.url, 'http://localhost');
+  if (!gatewayRoutes.has(req.method + ' ' + url.pathname)) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const isPost = req.method === 'POST';
+    if (url.pathname === '/login' && req.method === 'GET') return handleLogin(req, res, url, readBody);
+    if (isPost && (url.pathname === '/login' || url.pathname === '/logout')) {
+      if (!sameOrigin(req)) return send(res, 403, { error: 'คำขอไม่ได้มาจากเว็บไซต์ Kaew' });
+      if (url.pathname === '/login') return handleLogin(req, res, url, readBody);
+      return handleLogout(req, res);
+    }
+
+    const session = webSession(req);
+    if (!session) {
+      if (!url.pathname.startsWith('/api/') && ['GET', 'HEAD'].includes(req.method)) {
+        return redirectToLogin(res, url.pathname);
+      }
+      return send(res, 401, { error: 'กรุณาเข้าสู่ระบบ' });
+    }
+    if (isPost && !sameOrigin(req)) return send(res, 403, { error: 'คำขอไม่ได้มาจากเว็บไซต์ Kaew' });
+    if (url.pathname === '/api/sensors/events' && req.method === 'GET') {
+      session.streams.add(res);
+      res.on('close', () => session.streams.delete(res));
+      return sensorApi.openStream(res);
+    }
+  }
   if (url.pathname === '/api/hydration/decision' && req.method === 'POST') return receiveHydrationEvent(req, res);
   if (url.pathname === '/api/reminders/drink' && req.method === 'POST') return receiveReminder(req, res);
   if (url.pathname === '/api/tts' && req.method === 'POST') {
@@ -347,4 +382,5 @@ http.createServer(async (req, res) => {
     const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
     send(res, 200, content, types[extname(path)] || 'application/octet-stream');
   } catch { send(res, 404, 'Not found', 'text/plain; charset=utf-8'); }
-}).listen(port, '0.0.0.0', () => console.log(`Dashboard listening on ${port}`));
+});
+server.listen(port, '0.0.0.0', () => console.log(`Dashboard listening on ${server.address().port}`));

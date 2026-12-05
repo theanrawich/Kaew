@@ -27,6 +27,10 @@ test('sensor API persists authenticated batches, validates replays and reloads h
   let holdWriteResponse;
   const rpc = httpServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/auth/v1/token?grant_type=password') {
+      res.end(JSON.stringify({ expires_in: 3600, user: { app_metadata: { kaew_web: true } } }));
+      return;
+    }
     if (databaseOffline) { res.writeHead(503); res.end('{}'); return; }
     try {
       assert.equal(req.headers.apikey, 'test-supabase-key');
@@ -66,6 +70,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
 
   let server;
   let endpoint;
+  let webHeaders;
   const start = async () => {
     const listener = createServer().listen(0, '127.0.0.1');
     await once(listener, 'listening');
@@ -75,9 +80,11 @@ test('sensor API persists authenticated batches, validates replays and reloads h
       env: {
         ...process.env,
         PORT: String(port),
+        RENDER_EXTERNAL_URL: '',
         KAEW_DEVICE_TOKEN: 'test-gateway-token',
         SUPABASE_URL: 'http://127.0.0.1:' + rpc.address().port,
         SUPABASE_SECRET_KEY: 'test-supabase-key',
+        SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
       },
     });
     const stderr = [];
@@ -86,7 +93,14 @@ test('sensor API persists authenticated batches, validates replays and reloads h
       once(server.stdout, 'data'),
       once(server, 'exit').then(([code]) => { throw new Error('Server exited with ' + code + ': ' + stderr.join('')); }),
     ]);
-    endpoint = 'http://127.0.0.1:' + port + '/api/sensors';
+    const origin = 'http://127.0.0.1:' + port;
+    endpoint = origin + '/api/sensors';
+    const login = await fetch(origin + '/login', {
+      method: 'POST', redirect: 'manual', headers: { Origin: origin },
+      body: new URLSearchParams({ username: 'admin', password: 'test-password' }),
+    });
+    assert.equal(login.status, 303);
+    webHeaders = { Origin: origin, Cookie: login.headers.get('set-cookie').split(';')[0] };
   };
   const stop = async () => {
     if (server.exitCode !== null || server.signalCode !== null) return;
@@ -102,7 +116,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-gateway-token' },
     body: JSON.stringify(body),
   });
-  const snapshot = async () => (await fetch(endpoint)).json();
+  const snapshot = async () => (await fetch(endpoint, { headers: webHeaders })).json();
   const measuredAt = '2026-12-03T16:00:00Z';
   const readings = [
     { id: 'gw1-101', sensor: 'tds', value: 320, unit: 'ppm', measuredAt },
@@ -172,16 +186,16 @@ test('sensor API persists authenticated batches, validates replays and reloads h
   const params = new URLSearchParams({
     sensor: 'tds', from: '2026-12-03T15:59:59Z', to: '2026-12-03T16:00:01Z', limit: '1',
   });
-  const page = await (await fetch(endpoint + '/history?' + params)).json();
+  const page = await (await fetch(endpoint + '/history?' + params, { headers: webHeaders })).json();
   assert.deepEqual(page.readings.map(({ id }) => id), ['gw1-105']);
   assert.ok(page.nextCursor);
   params.set('cursor', page.nextCursor);
-  const older = await (await fetch(endpoint + '/history?' + params)).json();
+  const older = await (await fetch(endpoint + '/history?' + params, { headers: webHeaders })).json();
   assert.deepEqual(older.readings.map(({ id }) => id), ['gw1-101']);
   assert.equal(older.nextCursor, null);
-  assert.equal((await fetch(endpoint + '/history?sensor=invalid')).status, 400);
+  assert.equal((await fetch(endpoint + '/history?sensor=invalid', { headers: webHeaders })).status, 400);
 
-  const stream = await fetch(endpoint + '/events', { signal: AbortSignal.timeout(5000) });
+  const stream = await fetch(endpoint + '/events', { headers: webHeaders, signal: AbortSignal.timeout(5000) });
   const reader = stream.body.getReader();
   const readSnapshotEvent = async () => {
     const { value } = await reader.read();
@@ -222,7 +236,7 @@ test('sensor API persists authenticated batches, validates replays and reloads h
       ]);
       const clear = await fetch(endpoint + '/clear', {
         method: 'POST',
-        headers: { Authorization: 'Bearer test-gateway-token' },
+        headers: { ...webHeaders, Authorization: 'Bearer test-gateway-token' },
       });
       assert.equal(clear.status, 200);
       const cleared = await readSnapshotEvent();

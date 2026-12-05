@@ -192,10 +192,10 @@ export function createSensorApi({ send, readBody, authorizeDevice }) {
     } catch {
       return unavailable(res);
     }
-    if (res.destroyed) return;
+    if (res.destroyed || res.writableEnded) return;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
+      'Cache-Control': 'no-store, no-transform',
       'X-Accel-Buffering': 'no',
     });
     streams.add(res);

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f7f4">
+  <title>เข้าสู่ระบบ · Kaew</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100svh; padding: 1.25rem; display: grid; place-items: center; background: #f6f7f4; color: #182821; font: 1rem/1.5 system-ui, sans-serif; }
+    main { width: min(100%, 25rem); padding: clamp(1.25rem, 6vw, 2rem); border: 1px solid #dce5da; border-radius: 1rem; background: #fff; box-shadow: 0 12px 40px #152f1512; }
+    p { margin: 0; }
+    .brand { color: #2a6640; font-weight: 750; }
+    h1 { margin: .25rem 0 1.5rem; font-size: 1.7rem; }
+    form { display: grid; gap: 1rem; }
+    label { display: grid; gap: .35rem; font-weight: 650; }
+    input, button { width: 100%; border-radius: .55rem; padding: .7rem .8rem; font: inherit; }
+    input { border: 1px solid #819482; color: inherit; background: #fff; }
+    button { border: 1px solid #225c39; background: #225c39; color: #fff; cursor: pointer; font-weight: 700; }
+    button:hover { background: #18482c; }
+    :focus-visible { outline: 3px solid #388653; outline-offset: 2px; }
+    .error { color: #9a242d; }
+    .error:empty { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">Kaew</p>
+    <h1>เข้าสู่ระบบ</h1>
+    <form method="post" action="/login">
+      <input type="hidden" name="next" value="{{next}}">
+      <p class="error" role="alert">{{message}}</p>
+      <label>ชื่อผู้ใช้<input name="username" autocomplete="username" autocapitalize="none" maxlength="32" required></label>
+      <label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+  </main>
+</body>
+</html>

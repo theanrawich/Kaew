@@ -11,8 +11,19 @@ test('manual actuator requires a live hold and discards expired or released runs
   const { port } = listener.address();
   await new Promise((resolve) => listener.close(resolve));
 
-  const server = spawn(process.execPath, ['cloud/server.js'], {
-    env: { ...process.env, PORT: String(port), KAEW_DEVICE_TOKEN: 'test-actuator-token' },
+  const source = `
+    const fetchProvider = globalThis.fetch;
+    globalThis.fetch = (url, options) => String(url) === 'https://test-supabase.example/auth/v1/token?grant_type=password'
+      ? Promise.resolve(Response.json({ expires_in: 3600, user: { app_metadata: { kaew_web: true } } }))
+      : fetchProvider(url, options);
+  `;
+  const preload = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+  const server = spawn(process.execPath, ['--import', preload, 'cloud/server.js'], {
+    env: {
+      ...process.env, PORT: String(port), KAEW_DEVICE_TOKEN: 'test-actuator-token',
+      RENDER_EXTERNAL_URL: '', SUPABASE_URL: 'https://test-supabase.example',
+      SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
+    },
   });
   const exited = once(server, 'exit');
   t.after(async () => {
@@ -24,12 +35,19 @@ test('manual actuator requires a live hold and discards expired or released runs
     exited.then(([code]) => { throw new Error('Actuator server exited with ' + code); }),
   ]);
 
-  const endpoint = 'http://127.0.0.1:' + port + '/api/actuator';
+  const origin = 'http://127.0.0.1:' + port;
+  const endpoint = origin + '/api/actuator';
+  const login = await fetch(origin + '/login', {
+    method: 'POST', redirect: 'manual', headers: { Origin: origin },
+    body: new URLSearchParams({ username: 'admin', password: 'test-password' }),
+  });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
   const authorization = { Authorization: 'Bearer test-actuator-token' };
   let sequence = 0;
   const command = (command, runId, clientId = 'test-client') => fetch(endpoint + '/commands', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie },
     body: JSON.stringify({ command, runId, clientId, sequence: ++sequence }),
   });
   const next = () => fetch(endpoint + '/next', { headers: authorization });
