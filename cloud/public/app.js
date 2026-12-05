@@ -323,7 +323,7 @@ function openSensorHistory() {
 let currentView = 'dashboard';
 function navigate(view) {
   const nextView = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator'].includes(view) ? view : 'dashboard';
-  if (currentView === 'actuator' && nextView !== 'actuator') releaseWater('navigation');
+  if (currentView === 'actuator' && nextView !== 'actuator') releaseWater();
   currentView = nextView;
   for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator']) $(`${page}-view`).classList.toggle('hidden', nextView !== page);
   $('crumb').textContent = nextView === 'tts' ? 'Text To Speech' : nextView === 'management' ? 'Data Management' : nextView[0].toUpperCase() + nextView.slice(1);
@@ -338,6 +338,9 @@ const waterOpenButton = $('water-open');
 let actuatorHoldActive = false;
 let actuatorPointerId = null;
 let actuatorEpoch = 0;
+let actuatorRunId;
+let actuatorRenewTimer;
+const actuatorRenewIntervalMs = 600;
 
 function createActuatorClientId() {
   return globalThis.crypto?.randomUUID?.() || `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -367,7 +370,7 @@ function setActuatorStatus(message, state = 'idle') {
   actuatorStatus.dataset.state = state;
 }
 
-function enqueueActuatorCommand(command, { keepalive = false } = {}) {
+function sendActuatorCommand(command, { runId, keepalive = false } = {}) {
   const sequence = actuatorCommandSequence + 1;
   try { sessionStorage.setItem(actuatorSequenceKey, String(sequence)); }
   catch { return Promise.reject(new Error('บันทึกลำดับคำสั่งใน session ไม่สำเร็จ')); }
@@ -375,7 +378,7 @@ function enqueueActuatorCommand(command, { keepalive = false } = {}) {
   return fetch('/api/actuator/commands', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command, clientId: actuatorClientId, sequence }),
+    body: JSON.stringify({ command, clientId: actuatorClientId, sequence, runId }),
     keepalive,
   }).then(async (response) => {
     let result = {};
@@ -399,35 +402,54 @@ function startWaterHold(event) {
   const epoch = ++actuatorEpoch;
   waterOpenButton.setAttribute('aria-pressed', 'true');
   setActuatorStatus('กำลังส่งคำสั่งเปิด…', 'pending');
-  enqueueActuatorCommand('open').then(() => {
-    if (actuatorHoldActive && epoch === actuatorEpoch) {
-      setActuatorStatus('ส่งคำสั่งเปิดเข้าคิวแล้ว · กดค้างได้ไม่เกิน 15 วินาที', 'queued');
-    }
-  }).catch((error) => {
-    if (!actuatorHoldActive || epoch !== actuatorEpoch) return;
-    actuatorHoldActive = false;
-    actuatorPointerId = null;
-    actuatorEpoch += 1;
-    waterOpenButton.setAttribute('aria-pressed', 'false');
-    const detail = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' : error.message;
-    setActuatorStatus(`${detail} · ส่งคำสั่งปิดเพื่อความปลอดภัย`, 'error');
-    enqueueActuatorCommand('close', { keepalive: true }).catch(() => undefined);
-  });
+  sendActuatorCommand('open').then(({ id }) => {
+    if (epoch !== actuatorEpoch) return;
+    actuatorRunId = id;
+    return renewWaterHold(epoch);
+  }).catch((error) => failWaterHold(epoch, error));
 }
 
-function releaseWater(reason = 'release') {
-  if (!actuatorHoldActive) return;
+async function renewWaterHold(epoch) {
+  if (epoch !== actuatorEpoch) return;
+  const startedAt = performance.now();
+  await sendActuatorCommand('renew', { runId: actuatorRunId });
+  if (epoch !== actuatorEpoch) return;
+  setActuatorStatus('ส่งคำขอเปิดแล้ว · กดค้างได้ไม่เกิน 15 วินาที', 'queued');
+  actuatorRenewTimer = setTimeout(() => {
+    renewWaterHold(epoch).catch((error) => failWaterHold(epoch, error));
+  }, Math.max(0, actuatorRenewIntervalMs - (performance.now() - startedAt)));
+}
+
+function endWaterHold() {
   actuatorHoldActive = false;
   actuatorPointerId = null;
-  const epoch = ++actuatorEpoch;
+  clearTimeout(actuatorRenewTimer);
+  actuatorEpoch += 1;
   waterOpenButton.setAttribute('aria-pressed', 'false');
+  const runId = actuatorRunId;
+  actuatorRunId = undefined;
+  return runId;
+}
+
+function failWaterHold(epoch, error) {
+  if (epoch !== actuatorEpoch) return;
+  const runId = endWaterHold();
+  const detail = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' : error.message;
+  setActuatorStatus(detail, 'error');
+  sendActuatorCommand('close', { runId, keepalive: true }).catch(() => undefined);
+}
+
+function releaseWater() {
+  if (!actuatorHoldActive) return;
+  const runId = endWaterHold();
+  const epoch = actuatorEpoch;
   setActuatorStatus('กำลังส่งคำสั่งปิด…', 'pending');
-  enqueueActuatorCommand('close', { keepalive: reason === 'pagehide' }).then(() => {
-    if (epoch === actuatorEpoch && !actuatorHoldActive) setActuatorStatus('ส่งคำสั่งปิดเข้าคิวแล้ว', 'queued');
+  sendActuatorCommand('close', { runId, keepalive: true }).then(() => {
+    if (epoch === actuatorEpoch) setActuatorStatus('ส่งคำขอปิดแล้ว', 'queued');
   }).catch((error) => {
-    if (epoch === actuatorEpoch && !actuatorHoldActive) {
+    if (epoch === actuatorEpoch) {
       const detail = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' : error.message;
-      setActuatorStatus(`${detail} · Gateway จะตัดมอเตอร์อัตโนมัติไม่เกิน 15 วินาที`, 'error');
+      setActuatorStatus(`${detail} · คำสั่งเปิดจะหมดอายุอัตโนมัติ`, 'error');
     }
   });
 }
@@ -449,9 +471,9 @@ waterOpenButton.addEventListener('keyup', (event) => {
 });
 waterOpenButton.addEventListener('blur', () => releaseWater());
 window.addEventListener('blur', () => releaseWater());
-window.addEventListener('pagehide', () => releaseWater('pagehide'));
+window.addEventListener('pagehide', releaseWater);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) releaseWater('pagehide');
+  if (document.hidden) releaseWater();
 });
 document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', link.dataset.view === 'voice' ? '/voice' : link.dataset.view === 'tts' ? '/tts' : `/#${link.dataset.view}`); }));
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => { navigate(button.dataset.go); history.replaceState(null, '', `/#${button.dataset.go}`); }));

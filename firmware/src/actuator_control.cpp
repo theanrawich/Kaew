@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <ctime>
+#include <sys/time.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -26,6 +27,10 @@ bool manualRelayRequested = false;
 bool hydrationRelayRequested = false;
 bool relayWatchdogTripped = false;
 uint32_t relayStartedAtMs = 0;
+int64_t manualLeaseExpiresAtMs = 0;
+uint32_t manualLeaseStartedAtMs = 0;
+uint32_t manualLeaseDurationMs = 0;
+constexpr uint32_t maxManualLeaseMs = 2500;
 
 constexpr uint8_t relayOnLevel = MOTOR_RELAY_ACTIVE_HIGH ? HIGH : LOW;
 constexpr uint8_t relayOffLevel = MOTOR_RELAY_ACTIVE_HIGH ? LOW : HIGH;
@@ -37,11 +42,27 @@ void updateRelayOutputLocked() {
   digitalWrite(MOTOR_RELAY_PIN, relayOn ? relayOnLevel : relayOffLevel);
 }
 
-void setManualRelay(bool open) {
+int64_t unixTimeMs() {
+  timeval now{};
+  gettimeofday(&now, nullptr);
+  return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_usec / 1000;
+}
+
+void applyManualLease(int64_t expiresAtMs) {
   portENTER_CRITICAL(&relayMux);
-  manualRelayRequested = open;
-  if (!open && !hydrationRelayRequested) relayWatchdogTripped = false;
-  updateRelayOutputLocked();
+  const int64_t remainingMs = expiresAtMs - unixTimeMs();
+  if (expiresAtMs == 0) {
+    manualRelayRequested = false;
+    manualLeaseExpiresAtMs = 0;
+    if (!hydrationRelayRequested) relayWatchdogTripped = false;
+    updateRelayOutputLocked();
+  } else if (expiresAtMs > manualLeaseExpiresAtMs && remainingMs > 0 && remainingMs <= maxManualLeaseMs) {
+    manualRelayRequested = true;
+    manualLeaseExpiresAtMs = expiresAtMs;
+    manualLeaseStartedAtMs = millis();
+    manualLeaseDurationMs = static_cast<uint32_t>(remainingMs);
+    updateRelayOutputLocked();
+  }
   portEXIT_CRITICAL(&relayMux);
 }
 
@@ -59,11 +80,15 @@ void relaySafetyTask(void*) {
     portENTER_CRITICAL(&relayMux);
     if (relayOn && static_cast<uint32_t>(millis() - relayStartedAtMs) >= MOTOR_MAX_ON_MS) {
       manualRelayRequested = false;
-      hydrationRelayRequested = false;
       relayOn = false;
       relayWatchdogTripped = true;
       digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
       stoppedByWatchdog = true;
+    } else if (manualRelayRequested &&
+               (static_cast<uint32_t>(millis() - manualLeaseStartedAtMs) >= manualLeaseDurationMs ||
+                unixTimeMs() >= manualLeaseExpiresAtMs)) {
+      manualRelayRequested = false;
+      updateRelayOutputLocked();
     }
     portEXIT_CRITICAL(&relayMux);
     if (stoppedByWatchdog) Serial.println("Actuator watchdog | maximum motor-on time reached; relay off");
@@ -88,18 +113,15 @@ void relaySafetyTask(void*) {
 namespace {
 constexpr char deviceToken[] = KAEW_DEVICE_TOKEN;
 constexpr char nextCommandEndpoint[] = "https://kaew-cloud.onrender.com/api/actuator/next";
-constexpr char acknowledgeEndpoint[] = "https://kaew-cloud.onrender.com/api/actuator/ack";
 constexpr uint32_t commandPollIntervalMs = 500;
 constexpr uint32_t commandConnectTimeoutMs = 3000;
 constexpr uint32_t commandRequestTimeoutMs = 3000;
-
-String lastAppliedCommandId;
 
 bool cloudTimeReady() {
   return WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000;
 }
 
-bool sendRequest(const char* endpoint, bool post, const String& payload, int& status, String& responseBody) {
+bool pollManualLease() {
   WiFiClientSecure client;
   client.setCACert(renderCa);
   client.setHandshakeTimeout(3);
@@ -108,67 +130,44 @@ bool sendRequest(const char* endpoint, bool post, const String& payload, int& st
   request.setConnectTimeout(commandConnectTimeoutMs);
   request.setTimeout(commandRequestTimeoutMs);
   request.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!request.begin(client, endpoint)) return false;
+  if (!request.begin(client, nextCommandEndpoint)) return false;
 
   request.addHeader("Authorization", String("Bearer ") + deviceToken);
-  if (post) request.addHeader("Content-Type", "text/plain; charset=utf-8");
-  status = post ? request.POST(payload) : request.GET();
-  if (status > 0 && status != 204) responseBody = request.getString();
+  const int status = request.GET();
+  if (status == 204) {
+    request.end();
+    applyManualLease(0);
+    return true;
+  }
+  if (status != 200) {
+    request.end();
+    return false;
+  }
+
+  const String responseBody = request.getString();
   request.end();
-  return status > 0;
-}
-
-bool acknowledgeCommand(const String& id) {
-  int status = -1;
-  String responseBody;
-  const bool connected = sendRequest(acknowledgeEndpoint, true, id, status, responseBody);
-  if (!connected || status != 204) return false;
-  return true;
-}
-
-bool processNextCommand() {
-  int status = -1;
-  String responseBody;
-  const bool connected = sendRequest(nextCommandEndpoint, false, String(), status, responseBody);
-  if (!connected) return false;
-  if (status == 204) return true;
-  if (status != 200) return false;
 
   JsonDocument document;
-  if (deserializeJson(document, responseBody)) {
-    Serial.println("Actuator queue returned invalid JSON");
-    return false;
-  }
-  const String id = document["id"].as<String>();
-  const String command = document["command"].as<String>();
-  if (id.length() != 36) {
-    Serial.println("Actuator queue returned an invalid command ID");
+  if (deserializeJson(document, responseBody) ||
+      document["command"] != "hold" ||
+      !document["expiresAt"].is<int64_t>()) {
+    Serial.println("Actuator returned an invalid lease");
     return false;
   }
 
-  if (id != lastAppliedCommandId) {
-    if (command == "open") {
-      setManualRelay(true);
-      Serial.println("Actuator command | motor on");
-    } else if (command == "close") {
-      setManualRelay(false);
-      Serial.println("Actuator command | motor off");
-    } else {
-      Serial.printf("Actuator command ignored (unknown command: %s)\n", command.c_str());
-    }
-    // Store even unknown, valid-ID commands so a repeated delivery cannot affect the relay.
-    lastAppliedCommandId = id;
-  }
-  return acknowledgeCommand(id);
+  const int64_t expiresAtMs = document["expiresAt"].as<int64_t>();
+  if (expiresAtMs <= 0) return false;
+  applyManualLease(expiresAtMs);
+  return true;
 }
 
 void commandPollingTask(void*) {
   uint32_t lastFailureLogMs = 0;
   for (;;) {
-    if (cloudTimeReady() && !processNextCommand()) {
+    if (cloudTimeReady() && !pollManualLease()) {
       const uint32_t now = millis();
       if (now - lastFailureLogMs >= 5000) {
-        Serial.println("Actuator command polling failed; retrying");
+        Serial.println("Actuator lease polling failed; retrying");
         lastFailureLogMs = now;
       }
     }

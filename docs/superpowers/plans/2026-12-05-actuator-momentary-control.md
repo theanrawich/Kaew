@@ -1,5 +1,7 @@
 # Actuator Momentary Control Implementation Plan
 
+> The steps below describe the initial queue implementation. The PR review replaced the queue with a short-lived hold. The [updated design](../specs/2026-12-05-actuator-momentary-control-design.md) describes the current protocol.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the cloud Actuator page run the water motor while its button is held and stop it on release or a firmware safety timeout.
