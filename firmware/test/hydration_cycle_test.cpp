@@ -75,6 +75,17 @@ int main() {
     deadline.tick(t, true);
   }
   assert(!deadline.pumpOn());  // Pump duration reached its calibrated cap.
+  deadline.onWeight(320, 8000);
+  deadline.onWeight(320, 8500);
+  assert(!deadline.pumpOn());  // Wait for three fresh samples after stopping.
+  deadline.onWeight(320, 9000);
+  assert(deadline.pumpOn());  // Water increased, but is still below the target.
+  for (uint32_t t = 9500; t <= 13000; t += 500) {
+    deadline.onWeight(320, t);
+    deadline.tick(t, true);
+  }
+  stable(deadline, 320, 13500);
+  assert(!deadline.pumpOn());  // A pulse without measurable progress ends the refill.
 
   DrinkReminder reminder(1200000, 200, 30);
   reminder.onWeight(310, 10);

@@ -46,18 +46,17 @@ public:
     // A single off-scale sample is enough to stop the pump or invalidate a response.
     if (grams < settings.cupWeightG - settings.presenceToleranceG) {
       stableSamples = 0;
-      if (pending() || filling) baselineReady = false;
+      if (pending() || refillPhase != RefillPhase::Idle) baselineReady = false;
       activeEvent = {};
-      filling = false;
+      refillPhase = RefillPhase::Idle;
       if (absentSamples < 2) ++absentSamples;
       if (absentSamples == 2) lifted = true;
       return false;
     }
     absentSamples = 0;
-    if (filling) {
-      if (reachedTarget() || now - pumpStartedAt >= settings.maxPumpMs) filling = false;
-      return false;
-    }
+    const bool wasPumping = pumpOn();
+    updateRefill(now);
+    if (wasPumping) return false;
 
     if (stableSamples == 0 || std::fabs(grams - stableAnchorG) > settings.stableChangeG) {
       stableAnchorG = grams;
@@ -66,6 +65,15 @@ public:
     }
     if (stableSamples < 3) ++stableSamples;
     if (stableSamples < 3) return false;
+
+    if (refillPhase == RefillPhase::Settling) {
+      if (!reachedTarget() && pulsesStarted < maxRefillPulses &&
+          grams - pulseStartWeightG > settings.stableChangeG) {
+        startPulse(now);
+        return false;
+      }
+      refillPhase = RefillPhase::Idle;
+    }
 
     const float lossG = baselineG - grams;
     const bool drank = lifted && baselineReady && lossG >= settings.minimumDrinkG &&
@@ -99,7 +107,7 @@ public:
 
   uint8_t tick(uint32_t now, bool canUseProvider) {
     expireSample(now);
-    if (filling && now - pumpStartedAt >= settings.maxPumpMs) filling = false;
+    updateRefill(now);
     if (!pending()) return 0;
     if (!canUseProvider || now - activeEvent.startedAt >= responseWindowMs) {
       return apply(20, settings.fallbackTargetMl, now);
@@ -109,12 +117,39 @@ public:
 
   bool pending() const { return activeEvent.id != 0; }
   const HydrationEvent& event() const { return activeEvent; }
-  bool pumpOn() const { return filling; }
+  bool pumpOn() const { return refillPhase == RefillPhase::Pumping; }
 
 private:
+  enum class RefillPhase : uint8_t { Idle, Pumping, Settling };
+  static constexpr unsigned maxRefillPulses = 5;
+  static constexpr uint32_t maxSettlingMs = 5000;
+
   // One gram of water is approximately one milliliter.
   float waterMl() const { return std::fmax(0.0f, weightG - settings.cupWeightG); }
   bool reachedTarget() const { return waterMl() >= pumpTargetMl; }
+
+  void startPulse(uint32_t now) {
+    refillPhase = RefillPhase::Pumping;
+    phaseStartedAt = now;
+    pulseStartWeightG = weightG;
+    ++pulsesStarted;
+    stableSamples = 0;
+    baselineReady = false;
+  }
+
+  void updateRefill(uint32_t now) {
+    const uint32_t elapsed = now - phaseStartedAt;
+    if (pumpOn()) {
+      if (reachedTarget()) {
+        refillPhase = RefillPhase::Idle;
+      } else if (elapsed >= settings.maxPumpMs) {
+        refillPhase = RefillPhase::Settling;
+        phaseStartedAt = now;
+      }
+    } else if (refillPhase == RefillPhase::Settling && elapsed >= maxSettlingMs) {
+      refillPhase = RefillPhase::Idle;
+    }
+  }
 
   void expireSample(uint32_t now) {
     if (!haveSample || now - sampledAt <= settings.maxSampleAgeMs) return;
@@ -125,7 +160,7 @@ private:
     absentSamples = 0;
     // Keep the reminder decision pending, but never restart filling without fresh,
     // stable data from the same placement.
-    filling = false;
+    refillPhase = RefillPhase::Idle;
     canFillEvent = false;
   }
 
@@ -134,10 +169,8 @@ private:
     pumpTargetMl = targetMl;
     if (canFillEvent && haveSample && baselineReady && stableSamples >= 3 &&
         weightG >= settings.cupWeightG - settings.presenceToleranceG && !reachedTarget()) {
-      filling = true;
-      pumpStartedAt = now;
-      stableSamples = 0;
-      baselineReady = false;
+      pulsesStarted = 0;
+      startPulse(now);
     }
     return minutes;
   }
@@ -147,17 +180,19 @@ private:
   uint32_t sequence = 0;
   uint32_t previousAt = 0;
   uint32_t sampledAt = 0;
-  uint32_t pumpStartedAt = 0;
+  uint32_t phaseStartedAt = 0;
   uint16_t pumpTargetMl = 0;
   float weightG = 0;
+  float pulseStartWeightG = 0;
   float baselineG = 0;
   float stableAnchorG = 0;
   unsigned stableSamples = 0;
   unsigned absentSamples = 0;
+  unsigned pulsesStarted = 0;
   bool haveSample = false;
   bool havePrevious = false;
   bool lifted = false;
   bool baselineReady = false;
-  bool filling = false;
+  RefillPhase refillPhase = RefillPhase::Idle;
   bool canFillEvent = false;
 };
