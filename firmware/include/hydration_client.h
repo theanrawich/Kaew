@@ -1,0 +1,65 @@
+#pragma once
+
+#include "hydration_cycle.h"
+#include "sensor_publisher.h"
+
+#if __has_include("gateway_wifi.h")
+struct HydrationReply {
+  uint32_t id;
+  uint8_t reminderMinutes;
+  uint16_t targetWaterMl;
+};
+
+inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWaterMl,
+                                     HydrationReply& reply) {
+  char eventId[34];
+  formatReadingId(event.id, eventId);
+  JsonDocument body;
+  body["eventId"] = eventId;
+  body["estimated_drunk_ml"] = event.estimatedDrunkMl;
+  body["water_left_ml"] = event.waterLeftMl;
+  body["max_water_ml"] = maxWaterMl;
+  if (event.minutesSincePrevious >= 0) {
+    body["minutes_since_previous_drink"] = event.minutesSincePrevious;
+  }
+  const std::time_t now = std::time(nullptr);
+  std::tm local{};
+  char hhmm[6];
+  if (now >= 1700000000 && localtime_r(&now, &local) &&
+      std::strftime(hhmm, sizeof(hhmm), "%H:%M", &local)) {
+    body["local_time"] = hhmm;
+  }
+
+  WiFiClientSecure client;
+  client.setCACert(renderCa);
+  client.setHandshakeTimeout(3);
+  HTTPClient http;
+  http.setConnectTimeout(2500);
+  http.setTimeout(13500);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!http.begin(client, "https://kaew-cloud.onrender.com/api/hydration/decision")) return false;
+
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Authorization", String("Bearer ") + sensorDeviceToken);
+  String payload;
+  serializeJson(body, payload);
+  const int status = http.POST(payload);
+  const String response = status == 200 ? http.getString() : String();
+  http.end();
+  if (status != 200 || response.length() > 256) return false;
+
+  JsonDocument result;
+  if (deserializeJson(result, response)) return false;
+  const char* returnedId = result["eventId"];
+  if (!returnedId || std::strcmp(returnedId, eventId) != 0 ||
+      !result["remind_in_minutes"].is<unsigned>() || !result["target_water_ml"].is<unsigned>()) {
+    return false;
+  }
+  const unsigned minutes = result["remind_in_minutes"];
+  const unsigned targetMl = result["target_water_ml"];
+  if (minutes < 15 || minutes > 90 || targetMl > maxWaterMl) return false;
+
+  reply = {event.id, static_cast<uint8_t>(minutes), static_cast<uint16_t>(targetMl)};
+  return true;
+}
+#endif

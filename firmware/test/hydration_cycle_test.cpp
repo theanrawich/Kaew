@@ -1,0 +1,89 @@
+#include "hydration_cycle.h"
+#include "drink_reminder.h"
+
+#include <cassert>
+
+namespace {
+constexpr HydrationSettings settings{200, 250, 150, 30, 4, 8, 1200, 4000};
+
+void stable(HydrationCycle& cycle, float grams, uint32_t start) {
+  for (uint32_t t = start; t <= start + 1000; t += 500) {
+    assert(!cycle.onWeight(grams, t) || t == start + 1000);
+  }
+}
+
+void lift(HydrationCycle& cycle, uint32_t at) {
+  cycle.onWeight(0, at);
+  cycle.onWeight(0, at + 500);
+}
+}  // namespace
+
+int main() {
+  HydrationCycle cycle(settings);
+  stable(cycle, 400, 0);
+  assert(!cycle.pending());
+  lift(cycle, 1500);
+  stable(cycle, 397, 2500);
+  assert(!cycle.pending());  // Noise from picking up the same cup.
+  lift(cycle, 4000);
+  stable(cycle, 310, 5000);
+  assert(cycle.pending());
+  auto event = cycle.event();
+  assert(event.estimatedDrunkMl == 87 && event.waterLeftMl == 110);
+  assert(cycle.resolve(event.id, 25, 150, 6000) == 25);
+  assert(cycle.pumpOn());
+  assert(cycle.resolve(event.id, 25, 150, 6000) == 0);
+  cycle.onWeight(349, 6500);
+  assert(cycle.pumpOn());
+  cycle.onWeight(350, 7000);
+  assert(!cycle.pumpOn());
+
+  stable(cycle, 350, 7500);
+  lift(cycle, 9000);
+  stable(cycle, 300, 10000);
+  event = cycle.event();
+  assert(cycle.tick(11000, false) == 20);
+  assert(cycle.pumpOn());
+  assert(cycle.resolve(event.id, 25, 220, 11001) == 0);
+  cycle.onWeight(0, 11500);
+  assert(!cycle.pumpOn());
+  cycle.onWeight(0, 12000);
+  stable(cycle, 280, 12500);
+  assert(!cycle.pending());  // The interrupted refill is not counted as drinking.
+
+  lift(cycle, 14000);
+  stable(cycle, 260, 15000);
+  event = cycle.event();
+  for (uint32_t t = 16500; t < 31000; t += 500) {
+    cycle.onWeight(260, t);
+    assert(cycle.tick(t, true) == 0);
+  }
+  cycle.onWeight(260, 31000);
+  assert(cycle.resolve(event.id, 25, 150, 31000) == 0);
+  assert(cycle.tick(31000, true) == 20);
+  assert(cycle.pumpOn());
+  assert(cycle.tick(32201, true) == 0);
+  assert(!cycle.pumpOn());  // Scale data went stale.
+
+  HydrationCycle deadline(settings);
+  stable(deadline, 400, 0);
+  lift(deadline, 1500);
+  stable(deadline, 310, 2500);
+  assert(deadline.resolve(deadline.event().id, 25, 150, 3500) == 25);
+  for (uint32_t t = 4000; t <= 7500; t += 500) {
+    deadline.onWeight(320, t);
+    deadline.tick(t, true);
+  }
+  assert(!deadline.pumpOn());  // Pump duration reached its calibrated cap.
+
+  DrinkReminder reminder(1200000, 200, 30);
+  reminder.onWeight(310, 10);
+  reminder.onWeight(310, 20);
+  reminder.setCycleMinutes(25);
+  assert(reminder.remainingMs(20) == 25 * 60000UL);
+  reminder.onWeight(0, 500);
+  reminder.onWeight(0, 1000);
+  reminder.onWeight(310, 1500);
+  reminder.onWeight(310, 2000);
+  assert(reminder.remainingMs(2000) == 20 * 60000UL);
+}

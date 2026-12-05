@@ -22,20 +22,34 @@
 namespace {
 portMUX_TYPE relayMux = portMUX_INITIALIZER_UNLOCKED;
 bool relayOn = false;
+bool manualRelayRequested = false;
+bool hydrationRelayRequested = false;
+bool relayWatchdogTripped = false;
 uint32_t relayStartedAtMs = 0;
 
 constexpr uint8_t relayOnLevel = MOTOR_RELAY_ACTIVE_HIGH ? HIGH : LOW;
 constexpr uint8_t relayOffLevel = MOTOR_RELAY_ACTIVE_HIGH ? LOW : HIGH;
 
-void setRelay(bool open) {
-  portENTER_CRITICAL(&relayMux);
-  if (open) {
-    if (!relayOn) relayStartedAtMs = millis();
-    relayOn = true;
-  } else {
-    relayOn = false;
-  }
+void updateRelayOutputLocked() {
+  const bool shouldBeOn = !relayWatchdogTripped && (manualRelayRequested || hydrationRelayRequested);
+  if (shouldBeOn && !relayOn) relayStartedAtMs = millis();
+  relayOn = shouldBeOn;
   digitalWrite(MOTOR_RELAY_PIN, relayOn ? relayOnLevel : relayOffLevel);
+}
+
+void setManualRelay(bool open) {
+  portENTER_CRITICAL(&relayMux);
+  manualRelayRequested = open;
+  if (!open && !hydrationRelayRequested) relayWatchdogTripped = false;
+  updateRelayOutputLocked();
+  portEXIT_CRITICAL(&relayMux);
+}
+
+void setHydrationRelayRequest(bool open) {
+  portENTER_CRITICAL(&relayMux);
+  hydrationRelayRequested = open;
+  if (!open && !manualRelayRequested) relayWatchdogTripped = false;
+  updateRelayOutputLocked();
   portEXIT_CRITICAL(&relayMux);
 }
 
@@ -44,7 +58,10 @@ void relaySafetyTask(void*) {
     bool stoppedByWatchdog = false;
     portENTER_CRITICAL(&relayMux);
     if (relayOn && static_cast<uint32_t>(millis() - relayStartedAtMs) >= MOTOR_MAX_ON_MS) {
+      manualRelayRequested = false;
+      hydrationRelayRequested = false;
       relayOn = false;
+      relayWatchdogTripped = true;
       digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
       stoppedByWatchdog = true;
     }
@@ -131,10 +148,10 @@ bool processNextCommand() {
 
   if (id != lastAppliedCommandId) {
     if (command == "open") {
-      setRelay(true);
+      setManualRelay(true);
       Serial.println("Actuator command | motor on");
     } else if (command == "close") {
-      setRelay(false);
+      setManualRelay(false);
       Serial.println("Actuator command | motor off");
     } else {
       Serial.printf("Actuator command ignored (unknown command: %s)\n", command.c_str());
@@ -189,5 +206,13 @@ void beginActuatorControl() {
 #endif
 #else
   Serial.println("Actuator relay disabled (USE_RELAY=0)");
+#endif
+}
+
+void setHydrationRelay(bool on) {
+#if USE_RELAY
+  setHydrationRelayRequest(on);
+#else
+  (void)on;
 #endif
 }
