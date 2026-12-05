@@ -1,5 +1,6 @@
 #include "microphone_capture.h"
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -26,9 +27,11 @@ constexpr const char *uploadToken = KAEW_DEVICE_TOKEN;
 constexpr uint32_t sampleRate = SpeechCapture::sampleRate;
 constexpr size_t wavHeaderSize = 44;
 constexpr uint32_t timeoutMs = 20000;
+constexpr uint32_t maxVoiceCommandAgeMs = 20000;
 constexpr size_t bufferCount = 4;
 struct Clip {
   uint32_t id;
+  uint32_t capturedAt;
   size_t samples;
   uint8_t header[wavHeaderSize];
   int16_t pcm[SpeechCapture::maxSamples];
@@ -38,6 +41,7 @@ static_assert(offsetof(Clip, pcm) == offsetof(Clip, header) + wavHeaderSize,
 
 QueueHandle_t freeClips = nullptr;
 QueueHandle_t readyClips = nullptr;
+QueueHandle_t voiceFullRefillRequests = nullptr;
 Clip *captureBuffer = nullptr;
 SpeechCapture speechCapture;
 uint32_t nextClipId = 0;
@@ -115,6 +119,16 @@ void wavHeader(uint8_t *wav, size_t pcmBytes) {
   memcpy(wav + 36, "data", 4); put32(wav + 40, pcmBytes);
 }
 
+bool isFullRefillTranscript(const String& response) {
+  JsonDocument transcript;
+  if (deserializeJson(transcript, response) || !transcript["text"].is<const char*>()) return false;
+  String text = transcript["text"].as<const char*>();
+  text.trim();
+  text.replace(" ", "");
+  return text == "แก้วเติมน้ำให้เต็มแก้ว" || text == "แก้วเติมน้ำให้เต็มแก้ว." ||
+         text == "แก้วเติมน้ำให้เต็มแก้ว!";
+}
+
 void sendWav(Clip &clip) {
   const String label = String("[clip ") + clip.id + "] ";
   const size_t pcmBytes = clip.samples * sizeof(int16_t);
@@ -157,6 +171,10 @@ void sendWav(Clip &clip) {
   http.addHeader("Authorization", String("Bearer ") + uploadToken);
   http.addHeader("Content-Type", "audio/wav");
   int code = http.POST(wav, wavHeaderSize + pcmBytes);
+  if (code == 201 && millis() - clip.capturedAt <= maxVoiceCommandAgeMs &&
+      isFullRefillTranscript(http.getString())) {
+    xQueueOverwrite(voiceFullRefillRequests, &clip.capturedAt);
+  }
   http.end();
   Serial.printf("[clip %lu] upload HTTP result: %d\n", static_cast<unsigned long>(clip.id), code);
 }
@@ -175,6 +193,7 @@ void uploadClips(void *) {
 
 void queueClip(size_t samples) {
   captureBuffer->id = ++nextClipId;
+  captureBuffer->capturedAt = millis();
   captureBuffer->samples = samples;
   Clip *next = nullptr;
   if (xQueueReceive(freeClips, &next, 0) != pdTRUE) {
@@ -200,7 +219,8 @@ bool startMicrophoneCapture() {
       heap_caps_malloc(bufferCount * sizeof(Clip), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   freeClips = xQueueCreate(bufferCount, sizeof(Clip *));
   readyClips = xQueueCreate(bufferCount - 1, sizeof(Clip *));
-  if (storage && freeClips && readyClips) {
+  voiceFullRefillRequests = xQueueCreate(1, sizeof(uint32_t));
+  if (storage && freeClips && readyClips && voiceFullRefillRequests) {
     for (size_t i = 0; i < bufferCount; ++i) {
       Clip *clip = new (storage + i * sizeof(Clip)) Clip;
       if (i == 0) captureBuffer = clip;
@@ -222,9 +242,17 @@ bool startMicrophoneCapture() {
   }
   if (readyClips) vQueueDelete(readyClips);
   if (freeClips) vQueueDelete(freeClips);
+  if (voiceFullRefillRequests) vQueueDelete(voiceFullRefillRequests);
+  voiceFullRefillRequests = nullptr;
   if (storage) heap_caps_free(storage);
   captureBuffer = nullptr;
   return false;
+}
+
+bool takeVoiceFullRefillRequest() {
+  uint32_t capturedAt;
+  return voiceFullRefillRequests && xQueueReceive(voiceFullRefillRequests, &capturedAt, 0) == pdPASS &&
+         millis() - capturedAt <= maxVoiceCommandAgeMs;
 }
 void readMicrophoneCapture() {
   if (!captureBuffer) {

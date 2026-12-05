@@ -2,3 +2,4 @@
 
 bool startMicrophoneCapture();
 void readMicrophoneCapture();
+bool takeVoiceFullRefillRequest();

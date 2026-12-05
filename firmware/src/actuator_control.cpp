@@ -25,6 +25,8 @@ portMUX_TYPE relayMux = portMUX_INITIALIZER_UNLOCKED;
 bool relayOn = false;
 bool manualRelayRequested = false;
 bool hydrationRelayRequested = false;
+bool voiceRefillReserved = false;
+bool relaySafetyReady = false;
 bool relayWatchdogTripped = false;
 uint32_t relayStartedAtMs = 0;
 int64_t manualLeaseExpiresAtMs = 0;
@@ -56,7 +58,8 @@ void applyManualLease(int64_t expiresAtMs) {
     manualLeaseExpiresAtMs = 0;
     if (!hydrationRelayRequested) relayWatchdogTripped = false;
     updateRelayOutputLocked();
-  } else if (expiresAtMs > manualLeaseExpiresAtMs && remainingMs > 0 && remainingMs <= maxManualLeaseMs) {
+  } else if (!voiceRefillReserved && expiresAtMs > manualLeaseExpiresAtMs &&
+             remainingMs > 0 && remainingMs <= maxManualLeaseMs) {
     manualRelayRequested = true;
     manualLeaseExpiresAtMs = expiresAtMs;
     manualLeaseStartedAtMs = millis();
@@ -66,8 +69,9 @@ void applyManualLease(int64_t expiresAtMs) {
   portEXIT_CRITICAL(&relayMux);
 }
 
-void setHydrationRelayRequest(bool open) {
+void setHydrationRelayRequest(bool open, bool keepVoiceReservation) {
   portENTER_CRITICAL(&relayMux);
+  if (!keepVoiceReservation) voiceRefillReserved = false;
   hydrationRelayRequested = open;
   if (!open && !manualRelayRequested) relayWatchdogTripped = false;
   updateRelayOutputLocked();
@@ -218,6 +222,7 @@ void beginActuatorControl() {
     Serial.println("Actuator safety task unavailable; relay remains off");
     return;
   }
+  relaySafetyReady = true;
 #if __has_include("gateway_wifi.h")
   if (!deviceToken[0]) {
     Serial.println("Actuator command polling disabled: configure KAEW_DEVICE_TOKEN");
@@ -238,10 +243,23 @@ void beginActuatorControl() {
 #endif
 }
 
-void setHydrationRelay(bool on) {
+bool reserveRelayForVoiceRefill() {
 #if USE_RELAY
-  setHydrationRelayRequest(on);
+  portENTER_CRITICAL(&relayMux);
+  const bool available = relaySafetyReady && !manualRelayRequested && !relayWatchdogTripped;
+  if (available) voiceRefillReserved = true;
+  portEXIT_CRITICAL(&relayMux);
+  return available;
+#else
+  return false;
+#endif
+}
+
+void setHydrationRelay(bool on, bool keepVoiceReservation) {
+#if USE_RELAY
+  setHydrationRelayRequest(on, keepVoiceReservation);
 #else
   (void)on;
+  (void)keepVoiceReservation;
 #endif
 }
