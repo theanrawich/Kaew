@@ -14,6 +14,25 @@ import { MPEGDecoder } from 'mpg123-decoder';
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
 const port = Number(process.env.PORT || 3000);
 const voiceHistory = [];
+const voiceStreams = new Set();
+
+function openVoiceStream(res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-store, no-transform',
+    'X-Accel-Buffering': 'no',
+  });
+  voiceStreams.add(res);
+  const heartbeat = setInterval(() => {
+    if (!res.write(': heartbeat\n\n')) res.destroy();
+  }, 15000);
+  res.on('close', () => {
+    clearInterval(heartbeat);
+    voiceStreams.delete(res);
+  });
+  // A (re)connecting page gets the full history, then only new transcripts.
+  res.write('event: history\ndata: ' + JSON.stringify(voiceHistory) + '\n\n');
+}
 const ttsQueue = [];
 const actuatorLeaseMs = 2500;
 const actuatorRunLimitMs = 15000;
@@ -232,6 +251,11 @@ const server = http.createServer(async (req, res) => {
       res.on('close', () => session.streams.delete(res));
       return sensorApi.openStream(res);
     }
+    if (url.pathname === '/api/voice/events' && req.method === 'GET') {
+      session.streams.add(res);
+      res.on('close', () => session.streams.delete(res));
+      return openVoiceStream(res);
+    }
   }
   if (url.pathname === '/api/hydration/decision' && req.method === 'POST') return receiveHydrationEvent(req, res);
   if (url.pathname === '/api/reminders/drink' && req.method === 'POST') return receiveReminder(req, res);
@@ -312,6 +336,8 @@ const server = http.createServer(async (req, res) => {
       const item = { text, timestamp: new Date().toISOString() };
       voiceHistory.unshift(item);
       if (voiceHistory.length > 50) voiceHistory.length = 50;
+      const message = 'data: ' + JSON.stringify(item) + '\n\n';
+      for (const stream of voiceStreams) stream.write(message);
       return send(res, 201, item);
     } catch (error) {
       const status = error.name === 'TimeoutError' ? 504 : (error.status || 502);

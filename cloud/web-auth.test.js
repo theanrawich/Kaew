@@ -67,7 +67,7 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   assert.equal((await request('/')).headers.get('location'), '/login');
   assert.equal((await request(diagram)).headers.get('location'), '/login?next=%2Farchify%2Fkaew.html');
   assert.equal((await request('/app.js')).status, 303);
-  for (const path of ['/api/voice', '/api/sensors', '/api/sensors/events', '/api/sensors/history', '/api/body-data']) {
+  for (const path of ['/api/voice', '/api/sensors', '/api/sensors/events', '/api/voice/events', '/api/sensors/history', '/api/body-data']) {
     assert.equal((await request(path)).status, 401, path);
   }
   for (const path of ['/api/actuator/commands', '/api/tts', '/api/sensors/clear', '/api/body-data']) {
