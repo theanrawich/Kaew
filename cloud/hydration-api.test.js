@@ -86,3 +86,24 @@ test('provider timeouts and failures return errors so the Gateway can fall back'
   assert.equal((await fixture(async () => { throw new DOMException('timeout', 'TimeoutError'); })(event, {})).status, 504);
   assert.equal((await fixture(async () => new Response(null, { status: 429 }))(event, {})).status, 502);
 });
+
+test('records validated decision inputs and results without exposing upstream content', async () => {
+  const entries = [];
+  const recordDecision = (entry) => entries.push(JSON.parse(JSON.stringify(entry)));
+  await fixture(async () => completion('{"remind_in_minutes":25,"target_water_ml":150}'), { recordDecision })(event, {});
+  await fixture(async () => completion('invalid private provider content'), { recordDecision })(event, {});
+  await fixture(async () => new Response('private upstream error', { status: 429 }), { recordDecision })(event, {});
+  await fixture(async () => { throw new DOMException('timeout', 'TimeoutError'); }, { recordDecision })(event, {});
+  await fixture(() => assert.fail('provider should not be called'), { recordDecision })(event, { unauthorized: true });
+
+  assert.deepEqual(entries.map(({ timestamp, duration_ms, ...entry }) => {
+    assert.ok(Number.isFinite(Date.parse(timestamp)));
+    assert.ok(duration_ms >= 0);
+    return entry;
+  }), [
+    { ...event, status: 200, remind_in_minutes: 25, target_water_ml: 150 },
+    { ...event, status: 502, error: 'Invalid Typhoon decision' },
+    { ...event, status: 502, error: 'Typhoon request failed', upstream_status: 429 },
+    { ...event, status: 504, error: 'Typhoon decision timed out' },
+  ]);
+});

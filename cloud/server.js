@@ -190,11 +190,16 @@ const receiveReminder = createReminderApi({
   authorizeDevice,
 });
 
+const hydrationHistory = [];
 const receiveHydrationEvent = createHydrationApi({
   token: process.env.TYPHOON_API_KEY?.trim(),
   send,
   readBody,
   authorizeDevice,
+  recordDecision(entry) {
+    hydrationHistory.unshift(entry);
+    if (hydrationHistory.length > 30) hydrationHistory.pop();
+  },
 });
 
 async function transcribeTyphoon(wav) {
@@ -294,6 +299,9 @@ const server = http.createServer(async (req, res) => {
     if (isPost && !sameOrigin(req)) return send(res, 403, { error: 'คำขอไม่ได้มาจากเว็บไซต์ Kaew' });
     if (url.pathname === '/api/body-data' && (isPost || req.method === 'GET')) {
       return bodyDataApi(req, res, session);
+    }
+    if (url.pathname === '/api/hydration/history' && req.method === 'GET') {
+      return send(res, 200, hydrationHistory);
     }
     if (url.pathname === '/api/sensors/events' && req.method === 'GET') {
       session.streams.add(res);

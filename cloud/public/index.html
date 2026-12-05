@@ -139,6 +139,18 @@
         </div>
         <p class="actuator-note">ปล่อยเพื่อปิด · ระบบตัดมอเตอร์อัตโนมัติหลัง 15 วินาที</p>
       </article>
+      <section class="panel hydration-history" aria-labelledby="hydration-history-title">
+        <div class="panel-heading">
+          <div><h3 id="hydration-history-title">Typhoon Log</h3><p>ประวัติคำขอเติมน้ำที่ Cloud ได้รับล่าสุด 30 รายการ</p></div>
+        </div>
+        <p class="history-count" id="hydration-log-status" role="status"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">เวลา / รอบ</th><th scope="col">ข้อมูลที่ส่ง</th><th scope="col">ผลจาก Cloud</th><th scope="col">ใช้เวลา</th></tr></thead>
+            <tbody id="hydration-log-rows"></tbody>
+          </table>
+        </div>
+      </section>
       <footer>KAЕW DEVICE CONSOLE <span>MANUAL ACTUATOR</span></footer>
     </section>
     <section class="page body-data-page hidden" id="body-data-view">

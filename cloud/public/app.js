@@ -400,7 +400,55 @@ function openSensorHistory() {
   searchSensorHistory();
 }
 
+const hydrationLogStatus = $('hydration-log-status');
+const hydrationLogRows = $('hydration-log-rows');
+const hydrationErrors = {
+  'Typhoon is not configured': 'Cloud ยังไม่ได้ตั้งค่า Typhoon',
+  'Invalid Typhoon decision': 'คำตอบ Typhoon ไม่ถูกต้อง',
+  'Typhoon request failed': 'Typhoon ตอบกลับด้วยข้อผิดพลาด',
+  'Typhoon decision timed out': 'รอคำตอบ Typhoon เกินกำหนด',
+  'Typhoon decision unavailable': 'Cloud ติดต่อ Typhoon ไม่สำเร็จ',
+};
+let hydrationLogLoading = false;
+
+async function loadHydrationLog() {
+  if (hydrationLogLoading) return;
+  hydrationLogLoading = true;
+  try {
+    const response = await fetch('/api/hydration/history', { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('Hydration log unavailable');
+    const entries = await response.json();
+    const rows = entries.map((entry) => {
+      const row = document.createElement('tr');
+      const round = entry.eventId ? formatTime(entry.timestamp) + '\n' + entry.eventId : formatTime(entry.timestamp);
+      const input = entry.eventId ? [
+        entry.first_placement ? 'วางแก้วครั้งแรก' : `ดื่ม ~${entry.estimated_drunk_ml} มล.`,
+        `เหลือ ${entry.water_left_ml} มล. · เพดาน ${entry.max_water_ml} มล.`,
+        entry.minutes_since_previous_drink == null ? null : `ดื่มครั้งก่อน ${entry.minutes_since_previous_drink} นาทีที่แล้ว`,
+        entry.local_time ? `เวลาอุปกรณ์ ${entry.local_time}` : null,
+        entry.total_today_ml == null ? null : `ดื่มวันนี้ ${entry.total_today_ml} มล.`,
+        entry.goal_today_ml == null ? null : `เป้าวันนี้ ${entry.goal_today_ml} มล.`,
+      ].filter(Boolean).join('\n') : '—';
+      const result = entry.status === 200
+        ? `เป้า ${entry.target_water_ml} มล.\nเตือนอีก ${entry.remind_in_minutes} นาที`
+        : `${hydrationErrors[entry.error] || 'ประมวลผลไม่สำเร็จ'}\nHTTP ${entry.upstream_status ?? entry.status}`;
+      const duration = entry.duration_ms == null ? '—' : `${entry.duration_ms.toLocaleString('th-TH')} ms`;
+      for (const value of [round, input, result, duration]) row.insertCell().textContent = value;
+      return row;
+    });
+    hydrationLogRows.replaceChildren(...rows);
+    hydrationLogStatus.textContent = rows.length ? '' : 'ยังไม่มีคำขอเติมน้ำในรอบการทำงานนี้';
+  } catch {
+    hydrationLogStatus.textContent = 'โหลด Typhoon Log ไม่สำเร็จ กำลังลองใหม่';
+  } finally {
+    hydrationLogLoading = false;
+  }
+}
+
 let currentView = 'dashboard';
+setInterval(() => {
+  if (currentView === 'actuator' && !document.hidden) loadHydrationLog();
+}, 5000);
 function navigate(view) {
   const nextView = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data'].includes(view) ? view : 'dashboard';
   if (currentView === 'actuator' && nextView !== 'actuator') releaseWater();
@@ -410,6 +458,7 @@ function navigate(view) {
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === nextView));
   syncVoicePolling(nextView === 'voice');
   if (nextView === 'sensor') openSensorHistory();
+  if (nextView === 'actuator') loadHydrationLog();
   if (nextView === 'body-data' && !bodyDataLoaded && !bodyDataBusy) loadBodyData();
 }
 const actuatorClientIdKey = 'kaew-actuator-control-id';

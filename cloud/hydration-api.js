@@ -5,10 +5,14 @@ function integerBetween(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
 }
 
-export function createHydrationApi({ token, authorizeDevice, readBody, send, request = fetch }) {
+export function createHydrationApi({ token, authorizeDevice, readBody, send, request = fetch, recordDecision }) {
   return async function hydrationDecision(req, res) {
     if (!authorizeDevice(req, res)) return;
-    if (!token) return send(res, 503, { error: 'Typhoon is not configured' });
+    if (!token) {
+      const error = 'Typhoon is not configured';
+      recordDecision?.({ timestamp: new Date().toISOString(), status: 503, error });
+      return send(res, 503, { error });
+    }
 
     let event;
     try {
@@ -34,6 +38,20 @@ export function createHydrationApi({ token, authorizeDevice, readBody, send, req
       return send(res, 400, { error: 'Invalid hydration data' });
     }
 
+    const input = {
+      first_placement, estimated_drunk_ml, water_left_ml, max_water_ml, minutes_since_previous_drink,
+      local_time, total_today_ml, goal_today_ml,
+    };
+    const timestamp = new Date().toISOString();
+    const startedAt = performance.now();
+    const record = (status, outcome) => recordDecision?.({
+      eventId, timestamp, ...input, status, duration_ms: Math.round(performance.now() - startedAt), ...outcome,
+    });
+    const fail = (status, error, outcome = {}) => {
+      record(status, { error, ...outcome });
+      return send(res, status, { error });
+    };
+
     try {
       const response = await request(endpoint, {
         method: 'POST',
@@ -45,27 +63,27 @@ export function createHydrationApi({ token, authorizeDevice, readBody, send, req
           max_tokens: 80,
           messages: [
             { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. When first_placement is true, choose a modest initial serving using the water already in the cup; estimated_drunk_ml is zero because no drink has been measured yet. Otherwise use a modest serving similar to the most recent drink when the context gives no reason for a larger one. If the cup already holds enough for another drink, keep the target close to the current amount. Treat max_water_ml as a headroom limit. If the current amount is already above it, use max_water_ml as the target so the device adds zero water. Use available time and daily progress to adjust the reminder. Output JSON only.' },
-            { role: 'user', content: JSON.stringify({
-              first_placement, estimated_drunk_ml, water_left_ml, max_water_ml, minutes_since_previous_drink,
-              local_time, total_today_ml, goal_today_ml,
-            }) },
+            { role: 'user', content: JSON.stringify(input) },
           ],
         }),
       });
-      if (!response.ok) return send(res, 502, { error: 'Typhoon request failed' });
+      if (!response.ok) return fail(502, 'Typhoon request failed', { upstream_status: response.status });
       const reply = await response.json();
       const content = reply?.choices?.[0]?.message?.content;
       const value = typeof content === 'string' ? JSON.parse(content) : null;
       if (!value || Object.keys(value).length !== 2 ||
           !integerBetween(value.remind_in_minutes, 15, 90) ||
           !integerBetween(value.target_water_ml, 0, max_water_ml)) {
-        return send(res, 502, { error: 'Invalid Typhoon decision' });
+        return fail(502, 'Invalid Typhoon decision');
       }
-      return send(res, 200, {
-        eventId, remind_in_minutes: value.remind_in_minutes, target_water_ml: value.target_water_ml,
-      });
+      const decision = { remind_in_minutes: value.remind_in_minutes, target_water_ml: value.target_water_ml };
+      record(200, decision);
+      return send(res, 200, { eventId, ...decision });
     } catch (error) {
       const status = error?.name === 'TimeoutError' ? 504 : 502;
+      const reason = error instanceof SyntaxError ? 'Invalid Typhoon decision'
+        : status === 504 ? 'Typhoon decision timed out' : 'Typhoon decision unavailable';
+      record(status, { error: reason });
       return send(res, status, { error: 'Typhoon decision unavailable' });
     }
   };
