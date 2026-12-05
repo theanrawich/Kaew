@@ -1,0 +1,70 @@
+const endpoint = 'https://api.opentyphoon.ai/v1/chat/completions';
+const model = 'typhoon-v2.5-30b-a3b-instruct';
+
+function integerBetween(value, min, max) {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
+export function createHydrationApi({ token, authorizeDevice, readBody, send, request = fetch }) {
+  return async function hydrationDecision(req, res) {
+    if (!authorizeDevice(req, res)) return;
+    if (!token) return send(res, 503, { error: 'Typhoon is not configured' });
+
+    let event;
+    try {
+      event = JSON.parse((await readBody(req, 1024)).toString('utf8'));
+    } catch (error) {
+      return send(res, error instanceof RangeError ? 413 : 400, { error: 'Invalid hydration request' });
+    }
+
+    const {
+      eventId, estimated_drunk_ml, water_left_ml, max_water_ml,
+      minutes_since_previous_drink, local_time, total_today_ml, goal_today_ml,
+    } = event ?? {};
+    if (typeof eventId !== 'string' || !/^[a-zA-Z0-9-]{1,48}$/.test(eventId) ||
+        !integerBetween(max_water_ml, 1, 5000) ||
+        !integerBetween(estimated_drunk_ml, 1, 5000) ||
+        !integerBetween(water_left_ml, 0, 5000) ||
+        (minutes_since_previous_drink !== undefined && !integerBetween(minutes_since_previous_drink, 0, 10080)) ||
+        (local_time !== undefined && (typeof local_time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(local_time))) ||
+        (total_today_ml !== undefined && !integerBetween(total_today_ml, 0, 50000)) ||
+        (goal_today_ml !== undefined && !integerBetween(goal_today_ml, 1, 50000))) {
+      return send(res, 400, { error: 'Invalid hydration data' });
+    }
+
+    try {
+      const response = await request(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 80,
+          messages: [
+            { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. Consider the recent drinking event, the current water level, and any available time or daily goal context. Output JSON only.' },
+            { role: 'user', content: JSON.stringify({
+              estimated_drunk_ml, water_left_ml, max_water_ml, minutes_since_previous_drink,
+              local_time, total_today_ml, goal_today_ml,
+            }) },
+          ],
+        }),
+      });
+      if (!response.ok) return send(res, 502, { error: 'Typhoon request failed' });
+      const reply = await response.json();
+      const content = reply?.choices?.[0]?.message?.content;
+      const value = typeof content === 'string' ? JSON.parse(content) : null;
+      if (!value || Object.keys(value).length !== 2 ||
+          !integerBetween(value.remind_in_minutes, 15, 90) ||
+          !integerBetween(value.target_water_ml, 0, max_water_ml)) {
+        return send(res, 502, { error: 'Invalid Typhoon decision' });
+      }
+      return send(res, 200, {
+        eventId, remind_in_minutes: value.remind_in_minutes, target_water_ml: value.target_water_ml,
+      });
+    } catch (error) {
+      const status = error?.name === 'TimeoutError' ? 504 : 502;
+      return send(res, status, { error: 'Typhoon decision unavailable' });
+    }
+  };
+}

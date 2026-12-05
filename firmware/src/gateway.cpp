@@ -9,6 +9,8 @@
 #include <freertos/semphr.h>
 
 #include "drink_reminder.h"
+#include "hydration_client.h"
+#include "hydration_cycle.h"
 #include "microphone_capture.h"
 #include "sensor_publisher.h"
 #include "sensor_queue.h"
@@ -80,6 +82,81 @@ SensorQueue outbox(queuePartition);
 SemaphoreHandle_t queueMutex = nullptr;
 SensorUartReader nodeInput;
 DrinkReminder reminder(COUNTDOWN_SEC * 1000UL, CUP_WEIGHT_G, CUP_TOLERANCE_G);
+constexpr HydrationSettings hydrationSettings{
+    CUP_WEIGHT_G, HYDRATION_MAX_WATER_ML, FALLBACK_TARGET_WATER_ML, CUP_TOLERANCE_G,
+    HYDRATION_STABLE_CHANGE_G, HYDRATION_MIN_DRINK_G, HYDRATION_MAX_SAMPLE_AGE_MS,
+    HYDRATION_MAX_PUMP_MS,
+};
+HydrationCycle hydration(hydrationSettings);
+#if USE_RELAY
+static_assert(MOTOR_RELAY_ACTIVE_LEVEL == 0 || MOTOR_RELAY_ACTIVE_LEVEL == 1,
+              "Set the measured relay polarity before enabling the pump");
+static_assert(HYDRATION_MAX_WATER_ML > 0 && FALLBACK_TARGET_WATER_ML > 0 &&
+              FALLBACK_TARGET_WATER_ML <= HYDRATION_MAX_WATER_ML && HYDRATION_MAX_PUMP_MS > 0,
+              "Calibrate the cup and pump before enabling the relay");
+#endif
+
+void updatePumpOutput() {
+#if USE_RELAY
+  digitalWrite(MOTOR_RELAY_PIN, hydration.pumpOn() ? MOTOR_RELAY_ACTIVE_LEVEL : !MOTOR_RELAY_ACTIVE_LEVEL);
+#endif
+}
+
+#if __has_include("gateway_wifi.h")
+QueueHandle_t hydrationRequests = nullptr;
+QueueHandle_t hydrationReplies = nullptr;
+
+void fetchHydrationDecisions(void*) {
+  for (;;) {
+    HydrationEvent event;
+    if (xQueueReceive(hydrationRequests, &event, portMAX_DELAY) != pdPASS) continue;
+    if (!cloudUploadReady() || millis() - event.startedAt >= HydrationCycle::responseWindowMs) continue;
+    HydrationReply reply{};
+    if (requestHydrationDecision(event, hydrationSettings.maxWaterMl, reply)) {
+      xQueueOverwrite(hydrationReplies, &reply);
+    }
+  }
+}
+#endif
+
+void processCupWeight(float grams, uint32_t now) {
+  reminder.onWeight(grams, now);
+  const bool created = hydration.onWeight(grams, now);
+  updatePumpOutput();
+#if __has_include("gateway_wifi.h")
+  if (created && hydrationRequests && cloudUploadReady()) {
+    xQueueOverwrite(hydrationRequests, &hydration.event());
+  }
+#else
+  (void)created;
+#endif
+}
+
+void updateHydration() {
+  if (!hydration.enabled()) return;
+  const uint32_t now = millis();
+  bool online = false;
+#if __has_include("gateway_wifi.h")
+  online = hydrationRequests && cloudUploadReady();
+  HydrationReply reply;
+  if (hydrationReplies && xQueueReceive(hydrationReplies, &reply, 0) == pdPASS) {
+    const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now);
+    if (minutes) {
+      reminder.setCycleMinutes(minutes);
+      Serial.printf("Hydration | Typhoon: %u min, target %u mL\n",
+                    static_cast<unsigned>(minutes), static_cast<unsigned>(reply.targetWaterMl));
+    }
+  }
+#endif
+  const uint8_t minutes = hydration.tick(now, online);
+  if (minutes) {
+    reminder.setCycleMinutes(minutes);
+    Serial.printf("Hydration | fallback: %u min, target %u mL\n",
+                  static_cast<unsigned>(minutes), static_cast<unsigned>(hydrationSettings.fallbackTargetMl));
+  }
+  updatePumpOutput();
+}
+
 #if USE_DISPLAY
 constexpr int displayWidth = 128;
 constexpr int displayHeight = 64;
@@ -240,7 +317,7 @@ void readNodeUart() {
         handleTdsVoltage(value);
         continue;
       }
-      if (sensor == SensorKind::Weight) reminder.onWeight(value, millis());
+      if (sensor == SensorKind::Weight) processCupWeight(value, millis());
       enqueue(sensor, value);
       Serial.printf("Node UART | %s = %.3f\n", labelFor(sensor).name, value);
     }
@@ -385,6 +462,11 @@ void uploadReadings(void*) {
 
 void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
+#if USE_RELAY
+  digitalWrite(MOTOR_RELAY_PIN, !MOTOR_RELAY_ACTIVE_LEVEL);
+  pinMode(MOTOR_RELAY_PIN, OUTPUT);
+  updatePumpOutput();
+#endif
   Serial.begin(115200);
 #if USE_DISPLAY
   beginDisplay();
@@ -407,6 +489,19 @@ void setup() {
 
 #if __has_include("gateway_wifi.h")
   beginSensorPublisher();
+  if (hydration.enabled() && sensorDeviceToken[0]) {
+    hydrationRequests = xQueueCreate(1, sizeof(HydrationEvent));
+    hydrationReplies = xQueueCreate(1, sizeof(HydrationReply));
+    if (!hydrationRequests || !hydrationReplies ||
+        xTaskCreate(fetchHydrationDecisions, "kaew-hydration", 8192, nullptr,
+                    TaskPriority::upload, nullptr) != pdPASS) {
+      if (hydrationRequests) vQueueDelete(hydrationRequests);
+      if (hydrationReplies) vQueueDelete(hydrationReplies);
+      hydrationRequests = nullptr;
+      hydrationReplies = nullptr;
+      Serial.println("Hydration | Typhoon task unavailable; using fallback");
+    }
+  }
   if (sensorDeviceToken[0]) {
     reminderEvents = xQueueCreate(4, sizeof(ReminderEvent));
     if (!reminderEvents) Serial.println("Could not create Telegram reminder queue");
@@ -434,6 +529,7 @@ void setup() {
 
 void loop() {
   readNodeUart();
+  updateHydration();
   updateReminder();
   readTemperature();
   delay(1);

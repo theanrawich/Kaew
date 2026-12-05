@@ -15,7 +15,7 @@ class DrinkReminder {
 public:
   // The cup counts as "on the scale" at or above cupWeightG - toleranceG.
   DrinkReminder(uint32_t countdownMs, float cupWeightG, float toleranceG)
-      : durationMs(countdownMs), presentAtG(cupWeightG - toleranceG) {}
+      : defaultDurationMs(countdownMs), durationMs(countdownMs), presentAtG(cupWeightG - toleranceG) {}
 
   // A change of cup state must hold for this many consecutive weight samples.
   static constexpr int debounceSamples = 2;
@@ -31,6 +31,7 @@ public:
     cupOnScale = seenOnScale;
 
     if (cupOnScale) {
+      durationMs.store(defaultDurationMs);
       if (state() == ReminderState::Idle) begin(ReminderState::Counting, nowMs);
     } else {
       begin(ReminderState::Idle, nowMs);  // Lifting resets the countdown and stops the alarm.
@@ -38,19 +39,23 @@ public:
   }
 
   void tick(uint32_t nowMs) {
-    if (state() == ReminderState::Counting && nowMs - started.load() >= durationMs) {
+    if (state() == ReminderState::Counting && nowMs - started.load() >= durationMs.load()) {
       begin(ReminderState::Alarm, nowMs);
     }
   }
 
   ReminderState state() const { return current.load(); }
   uint32_t startedMs() const { return started.load(); }
-  uint32_t countdownMs() const { return durationMs; }
+  uint32_t countdownMs() const { return durationMs.load(); }
+  void setCycleMinutes(uint8_t minutes) {
+    if (state() == ReminderState::Counting) durationMs.store(minutes * 60000UL);
+  }
   bool cupPresent() const { return cupOnScale; }
 
   uint32_t remainingMs(uint32_t nowMs) const {
     const uint32_t elapsed = nowMs - started.load();
-    return elapsed >= durationMs ? 0 : durationMs - elapsed;
+    const uint32_t duration = durationMs.load();
+    return elapsed >= duration ? 0 : duration - elapsed;
   }
 
 private:
@@ -59,7 +64,8 @@ private:
     current.store(next);
   }
 
-  const uint32_t durationMs;
+  const uint32_t defaultDurationMs;
+  std::atomic<uint32_t> durationMs;
   const float presentAtG;
   std::atomic<uint32_t> started{0};
   std::atomic<ReminderState> current{ReminderState::Idle};

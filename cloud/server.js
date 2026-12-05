@@ -2,6 +2,7 @@ import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createSensorApi } from './sensor-api.js';
 import { createReminderApi } from './reminder-api.js';
+import { createHydrationApi } from './hydration-api.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +101,13 @@ const receiveReminder = createReminderApi({
   authorizeDevice,
 });
 
+const receiveHydrationEvent = createHydrationApi({
+  token: process.env.TYPHOON_API_KEY?.trim(),
+  send,
+  readBody,
+  authorizeDevice,
+});
+
 async function transcribeTyphoon(wav) {
   const form = new FormData();
   form.set('file', new Blob([wav], { type: 'audio/wav' }), 'gateway.wav');
@@ -177,6 +185,7 @@ http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }); return res.end(); }
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (url.pathname === '/api/sensors/events' && req.method === 'GET') return sensorApi.openStream(res);
+  if (url.pathname === '/api/hydration/decision' && req.method === 'POST') return receiveHydrationEvent(req, res);
   if (url.pathname === '/api/reminders/drink' && req.method === 'POST') return receiveReminder(req, res);
   if (url.pathname === '/api/tts' && req.method === 'POST') {
     let raw;
