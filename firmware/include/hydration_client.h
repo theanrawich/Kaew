@@ -35,7 +35,7 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   client.setHandshakeTimeout(3);
   HTTPClient http;
   http.setConnectTimeout(2500);
-  http.setTimeout(7500);
+  http.setTimeout(13500);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if (!http.begin(client, "https://kaew-cloud.onrender.com/api/hydration/decision")) return false;
 

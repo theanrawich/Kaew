@@ -54,15 +54,15 @@ int main() {
   lift(cycle, 14000);
   stable(cycle, 260, 15000);
   event = cycle.event();
-  for (uint32_t t = 16500; t < 26000; t += 500) {
+  for (uint32_t t = 16500; t < 31000; t += 500) {
     cycle.onWeight(260, t);
     assert(cycle.tick(t, true) == 0);
   }
-  cycle.onWeight(260, 26000);
-  assert(cycle.resolve(event.id, 25, 150, 26000) == 0);
-  assert(cycle.tick(26000, true) == 20);
+  cycle.onWeight(260, 31000);
+  assert(cycle.resolve(event.id, 25, 150, 31000) == 0);
+  assert(cycle.tick(31000, true) == 20);
   assert(cycle.pumpOn());
-  assert(cycle.tick(27201, true) == 0);
+  assert(cycle.tick(32201, true) == 0);
   assert(!cycle.pumpOn());  // Scale data went stale.
 
   HydrationCycle deadline(settings);

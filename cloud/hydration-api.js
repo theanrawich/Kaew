@@ -36,13 +36,13 @@ export function createHydrationApi({ token, authorizeDevice, readBody, send, req
       const response = await request(endpoint, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(12000),
         body: JSON.stringify({
           model,
           temperature: 0.1,
           max_tokens: 80,
           messages: [
-            { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. Consider the recent drinking event, the current water level, and any available time or daily goal context. Output JSON only.' },
+            { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. Use a modest serving similar to the most recent drink when the context gives no reason for a larger one. If the cup already holds enough for another drink, keep the target close to the current amount. Treat max_water_ml as a headroom limit. If the current amount is already above it, use max_water_ml as the target so the device adds zero water. Use available time and daily progress to adjust the reminder. Output JSON only.' },
             { role: 'user', content: JSON.stringify({
               estimated_drunk_ml, water_left_ml, max_water_ml, minutes_since_previous_drink,
               local_time, total_today_ml, goal_today_ml,

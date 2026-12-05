@@ -25,7 +25,7 @@ struct HydrationEvent {
 // Owned by the Gateway loop. All times are monotonic and use unsigned elapsed time.
 class HydrationCycle {
 public:
-  static constexpr uint32_t responseWindowMs = 10000;
+  static constexpr uint32_t responseWindowMs = 15000;
 
   explicit HydrationCycle(HydrationSettings settings) : settings(settings) {}
 

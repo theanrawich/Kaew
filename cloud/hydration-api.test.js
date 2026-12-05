@@ -31,6 +31,8 @@ test('forwards the summary and returns a validated decision for the same round',
     assert.equal(new URL(url).pathname, '/v1/chat/completions');
     const payload = JSON.parse(options.body);
     assert.equal(payload.model, 'typhoon-v2.5-30b-a3b-instruct');
+    assert.match(payload.messages[0].content, /headroom limit/);
+    assert.match(payload.messages[0].content, /similar to the most recent drink/);
     const input = JSON.parse(payload.messages[1].content);
     const { eventId, ...expected } = event;
     assert.deepEqual(input, expected);
