@@ -4,4 +4,5 @@
 void beginActuatorControl();
 
 // Share the physical relay with the calibrated hydration cycle.
-void setHydrationRelay(bool on);
+bool reserveRelayForVoiceRefill();
+void setHydrationRelay(bool on, bool keepVoiceReservation);

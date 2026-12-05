@@ -111,6 +111,28 @@ int main() {
   assert(removed.resolve(first.id, 25, 150, 1500) == 0);
   assert(!removed.pumpOn());
 
+  HydrationCycle fullRefill(settings);
+  assert(!fullRefill.requestFullRefill(0));
+  stable(fullRefill, 300, 100);
+  const auto placement = fullRefill.event();
+  assert(fullRefill.requestFullRefill(1100));
+  assert(fullRefill.resolve(placement.id, 25, 150, 1150) == 25);
+  fullRefill.onWeight(350, 1600);
+  assert(fullRefill.pumpOn());  // The automatic decision must not override a full refill.
+  fullRefill.onWeight(450, 2100);
+  assert(!fullRefill.refilling());
+  stable(fullRefill, 450, 2600);
+  assert(!fullRefill.requestFullRefill(3600));
+
+  HydrationCycle interrupted(settings);
+  stable(interrupted, 300, 0);
+  assert(!interrupted.requestFullRefill(2201));  // Stale weight.
+  stable(interrupted, 300, 2500);
+  assert(interrupted.requestFullRefill(3500));
+  interrupted.onWeight(0, 3600);
+  assert(!interrupted.refilling());
+  assert(!interrupted.requestFullRefill(3600));
+
   DrinkReminder reminder(1200000, 200, 30);
   reminder.onWeight(310, 10);
   reminder.onWeight(310, 20);

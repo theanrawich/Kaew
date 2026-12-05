@@ -122,6 +122,21 @@ public:
   bool pending() const { return activeEvent.id != 0; }
   const HydrationEvent& event() const { return activeEvent; }
   bool pumpOn() const { return refillPhase == RefillPhase::Pumping; }
+  bool refilling() const { return refillPhase != RefillPhase::Idle; }
+
+  bool requestFullRefill(uint32_t now) {
+    expireSample(now);
+    if (!haveSample || weightG < settings.cupWeightG - settings.presenceToleranceG ||
+        waterMl() >= settings.maxWaterMl || (!refilling() && stableSamples < 3)) return false;
+    // Keep any pending reminder decision, but use the configured full level for water.
+    canFillEvent = false;
+    pumpTargetMl = settings.maxWaterMl;
+    if (!refilling()) {
+      pulsesStarted = 0;
+      startPulse(now);
+    }
+    return true;
+  }
 
 private:
   enum class RefillPhase : uint8_t { Idle, Pumping, Settling };
@@ -170,9 +185,9 @@ private:
 
   uint8_t apply(uint8_t minutes, uint16_t targetMl, uint32_t now) {
     activeEvent = {};
-    pumpTargetMl = targetMl;
     if (canFillEvent && haveSample && baselineReady && stableSamples >= 3 &&
-        weightG >= settings.cupWeightG - settings.presenceToleranceG && !reachedTarget()) {
+        weightG >= settings.cupWeightG - settings.presenceToleranceG && waterMl() < targetMl) {
+      pumpTargetMl = targetMl;
       pulsesStarted = 0;
       startPulse(now);
     }

@@ -114,6 +114,7 @@ constexpr HydrationSettings hydrationSettings{
     HYDRATION_MAX_PUMP_MS,
 };
 HydrationCycle hydration(hydrationSettings);
+bool voiceRefillActive = false;
 #if USE_RELAY && HYDRATION_MAX_WATER_ML > 0
 static_assert(MOTOR_RELAY_ACTIVE_LEVEL == 0 || MOTOR_RELAY_ACTIVE_LEVEL == 1,
               "Set the measured relay polarity before enabling the pump");
@@ -123,7 +124,8 @@ static_assert(HYDRATION_MAX_WATER_ML > 0 && FALLBACK_TARGET_WATER_ML > 0 &&
 #endif
 
 void updatePumpOutput() {
-  setHydrationRelay(hydration.pumpOn());
+  voiceRefillActive = voiceRefillActive && hydration.refilling();
+  setHydrationRelay(hydration.pumpOn(), voiceRefillActive);
 }
 
 #if __has_include("gateway_wifi.h")
@@ -173,6 +175,16 @@ void processCupWeight(float grams, uint32_t now) {
 void updateHydration() {
   if (!hydration.enabled()) return;
   const uint32_t now = millis();
+#if USE_MIC
+  if (takeVoiceFullRefillRequest() && !voiceRefillActive && reserveRelayForVoiceRefill()) {
+    voiceRefillActive = hydration.requestFullRefill(now);
+    updatePumpOutput();
+    if (voiceRefillActive) {
+      Serial.printf("Hydration | voice command: target %u mL\n",
+                    static_cast<unsigned>(hydrationSettings.maxWaterMl));
+    }
+  }
+#endif
   bool online = false;
 #if __has_include("gateway_wifi.h")
   online = hydrationRequests && cloudUploadReady();
