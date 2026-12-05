@@ -19,11 +19,13 @@ export function createHydrationApi({ token, authorizeDevice, readBody, send, req
 
     const {
       eventId, estimated_drunk_ml, water_left_ml, max_water_ml,
-      minutes_since_previous_drink, local_time, total_today_ml, goal_today_ml,
+      first_placement, minutes_since_previous_drink, local_time, total_today_ml, goal_today_ml,
     } = event ?? {};
     if (typeof eventId !== 'string' || !/^[a-zA-Z0-9-]{1,48}$/.test(eventId) ||
         !integerBetween(max_water_ml, 1, 5000) ||
-        !integerBetween(estimated_drunk_ml, 1, 5000) ||
+        (first_placement === undefined
+          ? !integerBetween(estimated_drunk_ml, 1, 5000)
+          : first_placement !== true || estimated_drunk_ml !== 0 || minutes_since_previous_drink !== undefined) ||
         !integerBetween(water_left_ml, 0, 5000) ||
         (minutes_since_previous_drink !== undefined && !integerBetween(minutes_since_previous_drink, 0, 10080)) ||
         (local_time !== undefined && (typeof local_time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(local_time))) ||
@@ -42,9 +44,9 @@ export function createHydrationApi({ token, authorizeDevice, readBody, send, req
           temperature: 0.1,
           max_tokens: 80,
           messages: [
-            { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. Use a modest serving similar to the most recent drink when the context gives no reason for a larger one. If the cup already holds enough for another drink, keep the target close to the current amount. Treat max_water_ml as a headroom limit. If the current amount is already above it, use max_water_ml as the target so the device adds zero water. Use available time and daily progress to adjust the reminder. Output JSON only.' },
+            { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. When first_placement is true, choose a modest initial serving using the water already in the cup; estimated_drunk_ml is zero because no drink has been measured yet. Otherwise use a modest serving similar to the most recent drink when the context gives no reason for a larger one. If the cup already holds enough for another drink, keep the target close to the current amount. Treat max_water_ml as a headroom limit. If the current amount is already above it, use max_water_ml as the target so the device adds zero water. Use available time and daily progress to adjust the reminder. Output JSON only.' },
             { role: 'user', content: JSON.stringify({
-              estimated_drunk_ml, water_left_ml, max_water_ml, minutes_since_previous_drink,
+              first_placement, estimated_drunk_ml, water_left_ml, max_water_ml, minutes_since_previous_drink,
               local_time, total_today_ml, goal_today_ml,
             }) },
           ],

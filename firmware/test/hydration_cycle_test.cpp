@@ -20,16 +20,25 @@ void lift(HydrationCycle& cycle, uint32_t at) {
 
 int main() {
   HydrationCycle cycle(settings);
-  stable(cycle, 400, 0);
+  stable(cycle, 200, 0);
+  assert(cycle.pending());
+  auto first = cycle.event();
+  assert(first.estimatedDrunkMl == 0 && first.waterLeftMl == 0);
+  assert(first.minutesSincePrevious == -1);
+  assert(cycle.resolve(first.id, 25, 150, 1000) == 25);
+  assert(cycle.pumpOn());
+  cycle.onWeight(400, 1100);
+  stable(cycle, 400, 1200);
   assert(!cycle.pending());
-  lift(cycle, 1500);
-  stable(cycle, 397, 2500);
+  lift(cycle, 2300);
+  stable(cycle, 397, 2900);
   assert(!cycle.pending());  // Noise from picking up the same cup.
   lift(cycle, 4000);
   stable(cycle, 310, 5000);
   assert(cycle.pending());
   auto event = cycle.event();
   assert(event.estimatedDrunkMl == 87 && event.waterLeftMl == 110);
+  assert(event.minutesSincePrevious == -1);
   assert(cycle.resolve(event.id, 25, 150, 6000) == 25);
   assert(cycle.pumpOn());
   assert(cycle.resolve(event.id, 25, 150, 6000) == 0);
@@ -67,6 +76,7 @@ int main() {
 
   HydrationCycle deadline(settings);
   stable(deadline, 400, 0);
+  assert(deadline.resolve(deadline.event().id, 25, 150, 1000) == 25);
   lift(deadline, 1500);
   stable(deadline, 310, 2500);
   assert(deadline.resolve(deadline.event().id, 25, 150, 3500) == 25);
@@ -86,6 +96,20 @@ int main() {
   }
   stable(deadline, 320, 13500);
   assert(!deadline.pumpOn());  // A pulse without measurable progress ends the refill.
+
+  HydrationCycle offline(settings);
+  stable(offline, 200, 0);
+  assert(offline.tick(1000, false) == 20);
+  assert(offline.pumpOn());
+  offline.onWeight(0, 1500);
+  assert(!offline.pumpOn());
+
+  HydrationCycle removed(settings);
+  stable(removed, 200, 0);
+  first = removed.event();
+  removed.onWeight(0, 1500);
+  assert(removed.resolve(first.id, 25, 150, 1500) == 0);
+  assert(!removed.pumpOn());
 
   DrinkReminder reminder(1200000, 200, 30);
   reminder.onWeight(310, 10);

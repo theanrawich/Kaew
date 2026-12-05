@@ -57,6 +57,23 @@ test('rejects malformed or out-of-bounds Typhoon decisions', async () => {
   }
 });
 
+test('requests an initial serving and reminder when the first cup is placed', async () => {
+  const api = fixture(async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /initial serving/);
+    assert.deepEqual(JSON.parse(messages[1].content), {
+      first_placement: true, estimated_drunk_ml: 0, water_left_ml: 0, max_water_ml: 190,
+    });
+    return completion('{"remind_in_minutes":20,"target_water_ml":150}');
+  });
+  assert.deepEqual(await api({
+    eventId: 'initial-1', first_placement: true, estimated_drunk_ml: 0,
+    water_left_ml: 0, max_water_ml: 190,
+  }, {}), {
+    status: 200, body: { eventId: 'initial-1', remind_in_minutes: 20, target_water_ml: 150 },
+  });
+});
+
 test('blocks untrusted or invalid requests before contacting Typhoon', async () => {
   const api = fixture(() => assert.fail('provider should not be called'));
   assert.equal(await api(event, { unauthorized: true }), undefined);

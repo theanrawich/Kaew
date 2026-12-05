@@ -75,26 +75,30 @@ public:
       refillPhase = RefillPhase::Idle;
     }
 
+    const bool firstPlacement = !handledFirstPlacement && waterMl() <= 5000;
     const float lossG = baselineG - grams;
     const bool drank = lifted && baselineReady && lossG >= settings.minimumDrinkG &&
                        lossG <= 5000 && waterMl() <= 5000;
     lifted = false;
     baselineReady = true;
     baselineG = grams;
-    if (!drank) return false;
+    if (!firstPlacement && !drank) return false;
+    handledFirstPlacement = true;
 
     if (++sequence == 0) ++sequence;
     activeEvent.id = sequence;
     activeEvent.startedAt = now;
-    activeEvent.estimatedDrunkMl = static_cast<uint16_t>(std::lround(lossG));
+    activeEvent.estimatedDrunkMl = firstPlacement ? 0 : static_cast<uint16_t>(std::lround(lossG));
     activeEvent.waterLeftMl = static_cast<uint16_t>(std::lround(waterMl()));
     activeEvent.minutesSincePrevious = -1;
     canFillEvent = true;
-    if (havePrevious && now - previousAt <= 7UL * 24 * 60 * 60000) {
-      activeEvent.minutesSincePrevious = (now - previousAt) / 60000;
+    if (!firstPlacement) {
+      if (havePrevious && now - previousAt <= 7UL * 24 * 60 * 60000) {
+        activeEvent.minutesSincePrevious = (now - previousAt) / 60000;
+      }
+      previousAt = now;
+      havePrevious = true;
     }
-    previousAt = now;
-    havePrevious = true;
     return true;
   }
 
@@ -190,6 +194,7 @@ private:
   unsigned absentSamples = 0;
   unsigned pulsesStarted = 0;
   bool haveSample = false;
+  bool handledFirstPlacement = false;
   bool havePrevious = false;
   bool lifted = false;
   bool baselineReady = false;
