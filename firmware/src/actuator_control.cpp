@@ -1,0 +1,217 @@
+#include <Arduino.h>
+#include <ctime>
+#include <sys/time.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#include "actuator_control.h"
+#include "task_priorities.h"
+
+#ifndef USE_RELAY
+#define USE_RELAY 0
+#endif
+#ifndef MOTOR_RELAY_PIN
+#define MOTOR_RELAY_PIN 47
+#endif
+#ifndef MOTOR_RELAY_ACTIVE_HIGH
+#define MOTOR_RELAY_ACTIVE_HIGH 1
+#endif
+#ifndef MOTOR_MAX_ON_MS
+#define MOTOR_MAX_ON_MS 15000UL
+#endif
+
+namespace {
+portMUX_TYPE relayMux = portMUX_INITIALIZER_UNLOCKED;
+bool relayOn = false;
+bool manualRelayRequested = false;
+bool hydrationRelayRequested = false;
+bool relayWatchdogTripped = false;
+uint32_t relayStartedAtMs = 0;
+int64_t manualLeaseExpiresAtMs = 0;
+uint32_t manualLeaseStartedAtMs = 0;
+uint32_t manualLeaseDurationMs = 0;
+constexpr uint32_t maxManualLeaseMs = 2500;
+
+constexpr uint8_t relayOnLevel = MOTOR_RELAY_ACTIVE_HIGH ? HIGH : LOW;
+constexpr uint8_t relayOffLevel = MOTOR_RELAY_ACTIVE_HIGH ? LOW : HIGH;
+
+void updateRelayOutputLocked() {
+  const bool shouldBeOn = !relayWatchdogTripped && (manualRelayRequested || hydrationRelayRequested);
+  if (shouldBeOn && !relayOn) relayStartedAtMs = millis();
+  relayOn = shouldBeOn;
+  digitalWrite(MOTOR_RELAY_PIN, relayOn ? relayOnLevel : relayOffLevel);
+}
+
+int64_t unixTimeMs() {
+  timeval now{};
+  gettimeofday(&now, nullptr);
+  return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_usec / 1000;
+}
+
+void applyManualLease(int64_t expiresAtMs) {
+  portENTER_CRITICAL(&relayMux);
+  const int64_t remainingMs = expiresAtMs - unixTimeMs();
+  if (expiresAtMs == 0) {
+    manualRelayRequested = false;
+    manualLeaseExpiresAtMs = 0;
+    if (!hydrationRelayRequested) relayWatchdogTripped = false;
+    updateRelayOutputLocked();
+  } else if (expiresAtMs > manualLeaseExpiresAtMs && remainingMs > 0 && remainingMs <= maxManualLeaseMs) {
+    manualRelayRequested = true;
+    manualLeaseExpiresAtMs = expiresAtMs;
+    manualLeaseStartedAtMs = millis();
+    manualLeaseDurationMs = static_cast<uint32_t>(remainingMs);
+    updateRelayOutputLocked();
+  }
+  portEXIT_CRITICAL(&relayMux);
+}
+
+void setHydrationRelayRequest(bool open) {
+  portENTER_CRITICAL(&relayMux);
+  hydrationRelayRequested = open;
+  if (!open && !manualRelayRequested) relayWatchdogTripped = false;
+  updateRelayOutputLocked();
+  portEXIT_CRITICAL(&relayMux);
+}
+
+void relaySafetyTask(void*) {
+  for (;;) {
+    bool stoppedByWatchdog = false;
+    portENTER_CRITICAL(&relayMux);
+    if (relayOn && static_cast<uint32_t>(millis() - relayStartedAtMs) >= MOTOR_MAX_ON_MS) {
+      manualRelayRequested = false;
+      relayOn = false;
+      relayWatchdogTripped = true;
+      digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
+      stoppedByWatchdog = true;
+    } else if (manualRelayRequested &&
+               (static_cast<uint32_t>(millis() - manualLeaseStartedAtMs) >= manualLeaseDurationMs ||
+                unixTimeMs() >= manualLeaseExpiresAtMs)) {
+      manualRelayRequested = false;
+      updateRelayOutputLocked();
+    }
+    portEXIT_CRITICAL(&relayMux);
+    if (stoppedByWatchdog) Serial.println("Actuator watchdog | maximum motor-on time reached; relay off");
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+}  // namespace
+
+#if __has_include("gateway_wifi.h")
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+#include "gateway_wifi.h"
+#include "render_ca.h"
+
+#ifndef KAEW_DEVICE_TOKEN
+#define KAEW_DEVICE_TOKEN ""
+#endif
+
+namespace {
+constexpr char deviceToken[] = KAEW_DEVICE_TOKEN;
+constexpr char nextCommandEndpoint[] = "https://kaew-cloud.onrender.com/api/actuator/next";
+constexpr uint32_t commandPollIntervalMs = 500;
+constexpr uint32_t commandConnectTimeoutMs = 3000;
+constexpr uint32_t commandRequestTimeoutMs = 3000;
+
+bool cloudTimeReady() {
+  return WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000;
+}
+
+bool pollManualLease() {
+  WiFiClientSecure client;
+  client.setCACert(renderCa);
+  client.setHandshakeTimeout(3);
+
+  HTTPClient request;
+  request.setConnectTimeout(commandConnectTimeoutMs);
+  request.setTimeout(commandRequestTimeoutMs);
+  request.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!request.begin(client, nextCommandEndpoint)) return false;
+
+  request.addHeader("Authorization", String("Bearer ") + deviceToken);
+  const int status = request.GET();
+  if (status == 204) {
+    request.end();
+    applyManualLease(0);
+    return true;
+  }
+  if (status != 200) {
+    request.end();
+    return false;
+  }
+
+  const String responseBody = request.getString();
+  request.end();
+
+  JsonDocument document;
+  if (deserializeJson(document, responseBody) ||
+      document["command"] != "hold" ||
+      !document["expiresAt"].is<int64_t>()) {
+    Serial.println("Actuator returned an invalid lease");
+    return false;
+  }
+
+  const int64_t expiresAtMs = document["expiresAt"].as<int64_t>();
+  if (expiresAtMs <= 0) return false;
+  applyManualLease(expiresAtMs);
+  return true;
+}
+
+void commandPollingTask(void*) {
+  uint32_t lastFailureLogMs = 0;
+  for (;;) {
+    if (cloudTimeReady() && !pollManualLease()) {
+      const uint32_t now = millis();
+      if (now - lastFailureLogMs >= 5000) {
+        Serial.println("Actuator lease polling failed; retrying");
+        lastFailureLogMs = now;
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(commandPollIntervalMs));
+  }
+}
+}  // namespace
+#endif
+
+void beginActuatorControl() {
+  // Preload the inactive output level before switching the pin to output mode.
+  digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
+  pinMode(MOTOR_RELAY_PIN, OUTPUT);
+  digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
+
+#if USE_RELAY
+  if (xTaskCreate(relaySafetyTask, "kaew-actuator-safe", 2048, nullptr, TaskPriority::loop, nullptr) != pdPASS) {
+    Serial.println("Actuator safety task unavailable; relay remains off");
+    return;
+  }
+#if __has_include("gateway_wifi.h")
+  if (!deviceToken[0]) {
+    Serial.println("Actuator command polling disabled: configure KAEW_DEVICE_TOKEN");
+    return;
+  }
+  if (xTaskCreate(commandPollingTask, "kaew-actuator-net", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
+    Serial.println("Actuator command task unavailable; relay remains off");
+    return;
+  }
+  Serial.printf("Actuator control ready | GPIO %d active %s, max on %lu ms\n",
+                MOTOR_RELAY_PIN, MOTOR_RELAY_ACTIVE_HIGH ? "HIGH" : "LOW",
+                static_cast<unsigned long>(MOTOR_MAX_ON_MS));
+#else
+  Serial.println("Actuator command polling disabled: configure include/gateway_wifi.h");
+#endif
+#else
+  Serial.println("Actuator relay disabled (USE_RELAY=0)");
+#endif
+}
+
+void setHydrationRelay(bool on) {
+#if USE_RELAY
+  setHydrationRelayRequest(on);
+#else
+  (void)on;
+#endif
+}

@@ -9,6 +9,7 @@
 #include <freertos/semphr.h>
 
 #include "drink_reminder.h"
+#include "actuator_control.h"
 #include "hydration_client.h"
 #include "hydration_cycle.h"
 #include "microphone_capture.h"
@@ -28,6 +29,9 @@
 #ifndef USE_DISPLAY
 #define USE_DISPLAY 1
 #endif
+#ifndef USE_RELAY
+#define USE_RELAY 0
+#endif
 
 // Reminder settings come from platformio.ini.
 #ifndef COUNTDOWN_SEC
@@ -41,6 +45,27 @@
 #endif
 #ifndef CUP_TOLERANCE_G
 #define CUP_TOLERANCE_G 30
+#endif
+#ifndef HYDRATION_MAX_WATER_ML
+#define HYDRATION_MAX_WATER_ML 0
+#endif
+#ifndef FALLBACK_TARGET_WATER_ML
+#define FALLBACK_TARGET_WATER_ML 0
+#endif
+#ifndef HYDRATION_MAX_PUMP_MS
+#define HYDRATION_MAX_PUMP_MS 0
+#endif
+#ifndef HYDRATION_STABLE_CHANGE_G
+#define HYDRATION_STABLE_CHANGE_G 4
+#endif
+#ifndef HYDRATION_MIN_DRINK_G
+#define HYDRATION_MIN_DRINK_G 8
+#endif
+#ifndef HYDRATION_MAX_SAMPLE_AGE_MS
+#define HYDRATION_MAX_SAMPLE_AGE_MS 1200
+#endif
+#ifndef MOTOR_RELAY_ACTIVE_LEVEL
+#define MOTOR_RELAY_ACTIVE_LEVEL 1
 #endif
 
 #if USE_DISPLAY
@@ -88,7 +113,7 @@ constexpr HydrationSettings hydrationSettings{
     HYDRATION_MAX_PUMP_MS,
 };
 HydrationCycle hydration(hydrationSettings);
-#if USE_RELAY
+#if USE_RELAY && HYDRATION_MAX_WATER_ML > 0
 static_assert(MOTOR_RELAY_ACTIVE_LEVEL == 0 || MOTOR_RELAY_ACTIVE_LEVEL == 1,
               "Set the measured relay polarity before enabling the pump");
 static_assert(HYDRATION_MAX_WATER_ML > 0 && FALLBACK_TARGET_WATER_ML > 0 &&
@@ -97,9 +122,7 @@ static_assert(HYDRATION_MAX_WATER_ML > 0 && FALLBACK_TARGET_WATER_ML > 0 &&
 #endif
 
 void updatePumpOutput() {
-#if USE_RELAY
-  digitalWrite(MOTOR_RELAY_PIN, hydration.pumpOn() ? MOTOR_RELAY_ACTIVE_LEVEL : !MOTOR_RELAY_ACTIVE_LEVEL);
-#endif
+  setHydrationRelay(hydration.pumpOn());
 }
 
 #if __has_include("gateway_wifi.h")
@@ -462,12 +485,8 @@ void uploadReadings(void*) {
 
 void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
-#if USE_RELAY
-  digitalWrite(MOTOR_RELAY_PIN, !MOTOR_RELAY_ACTIVE_LEVEL);
-  pinMode(MOTOR_RELAY_PIN, OUTPUT);
-  updatePumpOutput();
-#endif
   Serial.begin(115200);
+  beginActuatorControl();
 #if USE_DISPLAY
   beginDisplay();
   if (displayReady && xTaskCreate(runDisplay, "kaew-display", 4096, nullptr, TaskPriority::display, nullptr) != pdPASS) {

@@ -13,7 +13,11 @@ const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
 const port = Number(process.env.PORT || 3000);
 const voiceHistory = [];
 const ttsQueue = [];
-const actuatorQueue = [];
+const actuatorLeaseMs = 2500;
+const actuatorRunLimitMs = 15000;
+let actuatorRun = null;
+const actuatorClientSequences = new Map();
+const actuatorClientSequenceTtlMs = 60 * 60 * 1000;
 let ttsPending = 0;
 const ttsWavHeaderBytes = 44;
 const maxTtsWavBytes = 4 * 1024 * 1024;
@@ -22,6 +26,22 @@ const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*' });
   res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
 };
+
+function acceptActuatorSequence(clientId, sequence) {
+  const now = Date.now();
+  for (const [id, entry] of actuatorClientSequences) {
+    if (now - entry.updatedAt <= actuatorClientSequenceTtlMs) break;
+    actuatorClientSequences.delete(id);
+  }
+  const previous = actuatorClientSequences.get(clientId);
+  if (previous && sequence <= previous.sequence) return false;
+  actuatorClientSequences.delete(clientId);
+  actuatorClientSequences.set(clientId, { sequence, updatedAt: now });
+  while (actuatorClientSequences.size > 10000) {
+    actuatorClientSequences.delete(actuatorClientSequences.keys().next().value);
+  }
+  return true;
+}
 
 function validGatewayWav(wav) {
   if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') return false;
@@ -75,18 +95,6 @@ function authorizeDevice(req, res) {
   const expected = Buffer.from(deviceToken);
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
     send(res, 401, { error: 'Bearer token ไม่ถูกต้อง' });
-    return false;
-  }
-  return true;
-}
-
-function authorizeActuatorControl(req, res) {
-  const token = process.env.KAEW_ACTUATOR_CONTROL_TOKEN;
-  const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
-  const supplied = Buffer.from(bearer?.[1] ?? '');
-  const expected = Buffer.from(token || '');
-  if (!token || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-    send(res, token ? 401 : 503, { error: token ? 'Actuator control token ไม่ถูกต้อง' : 'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า KAEW_ACTUATOR_CONTROL_TOKEN' });
     return false;
   }
   return true;
@@ -276,28 +284,55 @@ http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ history: voiceHistory }));
   }
   if (url.pathname === '/api/actuator/commands' && req.method === 'POST') {
-    if (!authorizeActuatorControl(req, res)) return;
+    const receivedAt = Date.now();
     let body;
     try { body = JSON.parse((await readBody(req, 1024)).toString('utf8')); }
     catch { return send(res, 400, { error: 'JSON ไม่ถูกต้อง' }); }
-    if (!['open', 'close'].includes(body?.command)) return send(res, 400, { error: 'command ต้องเป็น open หรือ close' });
-    if (actuatorQueue.length >= 10) return send(res, 429, { error: 'คิว Actuator เต็ม' });
-    const item = { id: randomUUID(), command: body.command, createdAt: new Date().toISOString() };
-    actuatorQueue.push(item);
-    return send(res, 202, { ...item, status: 'queued' });
+    const { command, clientId, sequence, runId } = body ?? {};
+    if (!['open', 'renew', 'close'].includes(command)) return send(res, 400, { error: 'คำสั่ง Actuator ไม่ถูกต้อง' });
+    if (typeof clientId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(clientId) || !Number.isSafeInteger(sequence) || sequence < 1) {
+      return send(res, 400, { error: 'control ID หรือ sequence ไม่ถูกต้อง' });
+    }
+    if (!acceptActuatorSequence(clientId, sequence)) return send(res, 409, { error: 'คำสั่งเก่าถูกละเว้น' });
+
+    const now = Date.now();
+    if (actuatorRun?.expiresAt <= now) actuatorRun = null;
+    if (command === 'close') {
+      if (actuatorRun?.clientId === clientId && (runId === undefined || actuatorRun.id === runId)) actuatorRun = null;
+      return send(res, 202, { status: 'released' });
+    }
+    if (receivedAt + actuatorLeaseMs <= now) return send(res, 409, { error: 'คำสั่งหมดอายุ' });
+    if (command === 'open') {
+      if (actuatorRun && actuatorRun.clientId !== clientId) return send(res, 409, { error: 'Actuator กำลังถูกควบคุมอยู่' });
+      // A press only reserves a run. The browser must confirm it is still held.
+      actuatorRun = {
+        id: randomUUID(), clientId, confirmed: false,
+        expiresAt: receivedAt + actuatorLeaseMs, stopAt: receivedAt + actuatorRunLimitMs,
+      };
+      return send(res, 202, { id: actuatorRun.id, status: 'pending' });
+    }
+    if (!actuatorRun || actuatorRun.clientId !== clientId || actuatorRun.id !== runId) {
+      return send(res, 409, { error: 'คำสั่งหมดอายุหรือถูกปล่อยแล้ว' });
+    }
+    actuatorRun.confirmed = true;
+    actuatorRun.expiresAt = Math.min(receivedAt + actuatorLeaseMs, actuatorRun.stopAt);
+    return send(res, 202, { status: 'held', expiresAt: actuatorRun.expiresAt });
   }
   if (url.pathname === '/api/actuator/next' && req.method === 'GET') {
     if (!authorizeDevice(req, res)) return;
-    const item = actuatorQueue[0];
-    if (!item) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
-    return send(res, 200, item);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!actuatorRun?.confirmed || actuatorRun.expiresAt <= Date.now()) {
+      res.writeHead(204);
+      return res.end();
+    }
+    // Older Gateway firmware recognizes only open/close and ignores hold.
+    return send(res, 200, { id: actuatorRun.id, command: 'hold', expiresAt: actuatorRun.expiresAt });
   }
   if (url.pathname === '/api/actuator/ack' && req.method === 'POST') {
     if (!authorizeDevice(req, res)) return;
-    let id;
-    try { id = (await readBody(req, 36)).toString('utf8'); }
+    // Older Gateway versions still acknowledge responses; a hold is never consumed.
+    try { await readBody(req, 36); }
     catch { return send(res, 400, { error: 'รหัสคำสั่งไม่ถูกต้อง' }); }
-    if (actuatorQueue[0]?.id === id) actuatorQueue.shift();
     res.writeHead(204, { 'Cache-Control': 'no-store' });
     return res.end();
   }
