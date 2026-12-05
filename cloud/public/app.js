@@ -4,7 +4,7 @@ const savedTheme = localStorage.getItem('kaew-theme');
 if (savedTheme !== 'light') document.body.classList.add('theme-dark');
 function updateThemeToggle() {
   const dark = document.body.classList.contains('theme-dark');
-  themeToggle.textContent = dark ? '☀ สว่าง' : '☾ มืด';
+  themeToggle.textContent = dark ? '☀' : '☾';
   themeToggle.setAttribute('aria-label', dark ? 'เปลี่ยนเป็นธีมสว่าง' : 'เปลี่ยนเป็นธีมมืด');
 }
 updateThemeToggle();
@@ -12,6 +12,34 @@ themeToggle.addEventListener('click', () => {
   const dark = document.body.classList.toggle('theme-dark');
   localStorage.setItem('kaew-theme', dark ? 'dark' : 'light');
   updateThemeToggle();
+});
+const bodyDataForm = $('body-data-form');
+const bodyDataStatus = $('body-data-status');
+const bodyDataStorageKey = 'kaew-body-data';
+try {
+  const savedBodyData = JSON.parse(localStorage.getItem(bodyDataStorageKey) || 'null');
+  if (savedBodyData) {
+    bodyDataForm.elements.weight.value = savedBodyData.weight ?? '';
+    bodyDataForm.elements.height.value = savedBodyData.height ?? '';
+  }
+} catch {
+  bodyDataStatus.textContent = 'โหลดข้อมูลที่บันทึกไว้ไม่ได้';
+  bodyDataStatus.dataset.state = 'error';
+}
+bodyDataForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const bodyData = {
+    weight: bodyDataForm.elements.weight.value,
+    height: bodyDataForm.elements.height.value,
+  };
+  try {
+    localStorage.setItem(bodyDataStorageKey, JSON.stringify(bodyData));
+    bodyDataStatus.textContent = 'บันทึกข้อมูลแล้ว';
+    bodyDataStatus.dataset.state = 'success';
+  } catch {
+    bodyDataStatus.textContent = 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่';
+    bodyDataStatus.dataset.state = 'error';
+  }
 });
 const formatTime = (value) => new Date(value).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'medium' });
 function renderTranscripts(items = []) {
@@ -321,9 +349,9 @@ function openSensorHistory() {
 }
 
 function navigate(view) {
-  const current = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator'].includes(view) ? view : 'dashboard';
-  for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator']) $(`${page}-view`).classList.toggle('hidden', current !== page);
-  $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current === 'management' ? 'Data Management' : current[0].toUpperCase() + current.slice(1);
+  const current = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data'].includes(view) ? view : 'dashboard';
+  for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data']) $(`${page}-view`).classList.toggle('hidden', current !== page);
+  $('crumb').textContent = current === 'tts' ? 'Text To Speech' : current === 'management' ? 'Data Management' : current === 'body-data' ? 'น้ำหนัก / ส่วนสูง' : current[0].toUpperCase() + current.slice(1);
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === current));
   syncVoicePolling(current === 'voice');
   if (current === 'sensor') openSensorHistory();
