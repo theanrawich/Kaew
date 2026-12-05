@@ -22,6 +22,7 @@ inline SensorLabel labelFor(SensorKind sensor) {
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <lwip/dns.h>
 #include <WiFiClientSecure.h>
 #include <ctime>
 #include <cstring>
@@ -160,6 +161,15 @@ inline void beginSensorPublisher() {
   if (!sensorDeviceToken[0]) Serial.println("Sensor upload disabled: configure KAEW_DEVICE_TOKEN");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
+  // The router's DHCP DNS sometimes fails ("DNS Failed for kaew-cloud.onrender.com").
+  // DHCP overwrites DNS on every lease, so force public DNS after each IP assignment.
+  WiFi.onEvent([](arduino_event_t*) {
+    ip_addr_t cloudflare, google;
+    IP_ADDR4(&cloudflare, 1, 1, 1, 1);
+    IP_ADDR4(&google, 8, 8, 8, 8);
+    dns_setserver(0, &cloudflare);
+    dns_setserver(1, &google);
+  }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
   WiFi.begin(wifiSsid, wifiPassword);
   configTime(7 * 60 * 60, 0, "time.google.com", "pool.ntp.org");
 }

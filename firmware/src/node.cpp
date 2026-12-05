@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <HX711.h>
+#include "level_edge.h"
 #include "sensor_uart.h"
 
 // On/off switches come from platformio.ini; a sensor left out defaults to on.
@@ -27,6 +28,22 @@ namespace
   int nextTdsSample = 0;
   uint32_t lastTdsSampleAt = 0;
   uint32_t lastTdsReportAt = 0;
+#endif
+
+#if USE_LEVEL
+  // Water-level edges raise an interrupt so a change is sent right away instead of
+  // waiting for the next 500 ms sample.
+  LevelEdgeDebouncer levelEdges(50);
+
+  void IRAM_ATTR onLevelEdge()
+  {
+    levelEdges.onEdge(millis());
+  }
+
+  bool readLevelWet()
+  {
+    return digitalRead(LEVEL_PIN) == LEVEL_WET_STATE;
+  }
 #endif
 
   HX711 scale;
@@ -136,6 +153,8 @@ void setup()
 #endif
 #if USE_LEVEL
   pinMode(LEVEL_PIN, INPUT);
+  levelEdges.reset(readLevelWet());
+  attachInterrupt(digitalPinToInterrupt(LEVEL_PIN), onLevelEdge, CHANGE);
 #else
   Serial.println("Water level off (USE_LEVEL=0)");
 #endif
@@ -156,6 +175,15 @@ void loop()
   updateTds(now);
 #endif
 
+#if USE_LEVEL
+  bool levelChanged = false;
+  if (levelEdges.poll(now, readLevelWet(), levelChanged))
+  {
+    Serial.printf("water_level_edge=%s\n", levelChanged ? "wet" : "dry");
+    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), levelChanged ? 1.0 : 0.0);
+  }
+#endif
+
   if (now - lastSensorSampleAt < sensorSampleIntervalMs)
   {
     delay(1);
@@ -167,7 +195,7 @@ void loop()
   bool wet = false;
   const char *waterLevel = "unknown";
 #if USE_LEVEL
-  wet = digitalRead(LEVEL_PIN) == LEVEL_WET_STATE;
+  wet = readLevelWet();
   waterLevel = wet ? "wet" : "dry";
 #endif
 

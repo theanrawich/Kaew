@@ -15,18 +15,18 @@ Snapshot วันที่ 2026-12-04 จากการอ่านโค้�
 | M7 safety | ไม่เห็นปัญหา | ไม่มีไฟ 220V หรือชิ้นส่วนที่เคลื่อนไหว |
 | M8 Git สาธารณะ | ผ่าน | ผู้ commit มี 4 คน (Theanrawich, TanakritOnjinda, nat06-dot และอีกอีเมลหนึ่งของ Theanrawich) ต้องเช็กว่าครบทุกคนในกลุ่ม |
 
-## Embedded Engineering Depth (เต็ม 10) ประเมินได้ราว 6
+## Embedded Engineering Depth (เต็ม 10) ประเมินได้ราว 8
 
 แต่ละข้อ 2 คะแนน (1 คะแนนถ้าทำได้บางส่วนหรืออธิบายไม่ครบ) รวมสูงสุด 10
 
 | ข้อ | คะแนนที่คาด | หลักฐาน / เหตุผล |
 |---|---|---|
 | E1 RTOS multitasking | 2 | มี 3 task (`kaew-upload`, `kaew-mic`, `stt_upload`) ใช้ queue กับ mutex ตั้ง priority ตามความเร่งด่วน mic 3 > loop 2 > upload 1 พร้อมเหตุผลใน `firmware/include/task_priorities.h` (แก้เมื่อ 2026-12-04 build ผ่านแต่ยังไม่ได้ลองบนบอร์ดจริง) |
-| E2 Interrupt-driven I/O | 0 | ไม่พบ ISR |
+| E2 Interrupt-driven I/O | 2 | ขาเซ็นเซอร์ระดับน้ำที่ node ใช้ `attachInterrupt(..., CHANGE)` โดย ISR (`onLevelEdge` ใน `firmware/src/node.cpp`) บันทึกเวลาอย่างเดียว ส่วน loop ตรวจ debounce 50 ms (`firmware/include/level_edge.h`) แล้วส่ง frame ระดับน้ำทันที มีเทสต์ใน `firmware/test/level_edge_test.cpp` (host test ผ่านและ build `make node` ผ่าน แต่ยังไม่ได้ลองบนบอร์ดจริง) |
 | E3 Low power | 0 | ไม่พบ deep/light sleep หรือการวัดกระแส |
 | E4 Reliable communication | 2 | ack และ retry พร้อมคิวใน Flash ที่ส่งซ้ำได้ตอนเน็ตหลุด (`sensor_queue.h`, `sensor_publisher.h`) มีเทสต์ใน `firmware/test/m3_firmware_test.cpp` |
 | E5 Security | 2 | HTTPS พร้อมปักใบรับรอง CA และ Bearer token ไม่มี secret ใน repo (`gateway_wifi.h` ถูก gitignore) |
 | E6 OTA update | 0 | ไม่พบ |
 | E7 On-device AI | 0 | ไม่พบ |
 | E8 Low-level driver / mesh | 0 | UART point-to-point แบบ M3 ไม่นับ |
-| **รวม** | **≈ 6 / 10** | |
+| **รวม** | **≈ 8 / 10** | |
