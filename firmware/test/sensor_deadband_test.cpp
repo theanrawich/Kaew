@@ -31,6 +31,17 @@ int main() {
   assert(filter.shouldSend(SensorKind::WaterLevel, 1.0f, 32000));
   assert(!filter.shouldSend(SensorKind::WaterLevel, 1.0f, 32500));
 
+  // Each node has its own state: node 2's first reading is sent even if node 1 just sent the same value.
+  SensorDeadband nodes(30000);
+  assert(nodes.shouldSend(SensorKind::Tds, 120.0f, 1000, 1));
+  assert(!nodes.shouldSend(SensorKind::Tds, 120.0f, 1500, 1));
+  assert(nodes.shouldSend(SensorKind::Tds, 120.0f, 1500, 2));
+  assert(!nodes.shouldSend(SensorKind::Tds, 121.0f, 2000, 2));
+  assert(nodes.shouldSend(SensorKind::Tds, 120.0f, 2000));  // gateway (node 0)
+  // IDs beyond the tracked range are never suppressed.
+  assert(nodes.shouldSend(SensorKind::Tds, 120.0f, 2000, 200));
+  assert(nodes.shouldSend(SensorKind::Tds, 120.0f, 2001, 200));
+
   // millis() wraparound still triggers the heartbeat.
   SensorDeadband wrap(30000);
   assert(wrap.shouldSend(SensorKind::Tds, 100.0f, 0xFFFFF000u));

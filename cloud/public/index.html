@@ -36,13 +36,18 @@
             <option value="hx711">น้ำหนัก</option>
           </select>
         </label>
+        <label>อุปกรณ์
+          <select name="node">
+            <option value="">ทั้งหมด</option>
+          </select>
+        </label>
         <label>ตั้งแต่ <input type="datetime-local" name="from" step="1" required></label>
         <label>ถึง <input type="datetime-local" name="to" step="1" required></label>
         <button type="submit" class="primary">ดูประวัติ</button>
       </form>
       <p id="sensor-history-status" class="history-count" role="status"></p>
       <div class="table-wrap">
-        <table><thead><tr><th scope="col">เวลา</th><th scope="col">เซนเซอร์</th><th scope="col">ค่า</th><th scope="col">หน่วย</th></tr></thead>
+        <table><thead><tr><th scope="col">เวลา</th><th scope="col">อุปกรณ์</th><th scope="col">เซนเซอร์</th><th scope="col">ค่า</th><th scope="col">หน่วย</th></tr></thead>
           <tbody id="sensor-history-rows"></tbody></table>
       </div>
       <button type="button" class="text-button" id="sensor-history-more" hidden>โหลดรายการก่อนหน้า</button>

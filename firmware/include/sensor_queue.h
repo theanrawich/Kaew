@@ -21,6 +21,8 @@ struct SensorReading {
   int64_t capturedAt;  // Unix seconds, or 0 if the clock is not synchronized.
   float value;
   SensorKind sensor;
+  uint8_t nodeId;     // 0 = gateway; older Flash records read as 0 because this byte was padding.
+  uint16_t reserved;  // Always 0; keeps the record at 24 bytes without hidden padding.
 };
 
 enum class QueueAppend { Stored, DroppedOldest, Failed };
@@ -60,7 +62,7 @@ public:
     return true;
   }
 
-  QueueAppend append(SensorKind sensor, float value, int64_t capturedAt) {
+  QueueAppend append(SensorKind sensor, float value, int64_t capturedAt, uint8_t nodeId = gatewayNodeId) {
     if (!ready || !validSensorValue(sensor, value)) return QueueAppend::Failed;
     const uint64_t previousFloor = oldestRetained();
     for (uint64_t candidate = nextSequence;; ++candidate) {
@@ -78,7 +80,7 @@ public:
         }
       }
 
-      const SensorReading reading{candidate, capturedAt, value, sensor};
+      const SensorReading reading{candidate, capturedAt, value, sensor, nodeId, 0};
       const Slot slot{reading, checksum(reading), erasedWord};
       if (!flash.write(offset, &slot, offsetof(Slot, acknowledged))) return QueueAppend::Failed;
       nextSequence = candidate + 1;

@@ -17,6 +17,13 @@
 namespace
 {
 
+  // Every frame carries this node's ID (NODE_ID in platformio.ini) so the gateway and the
+  // cloud can tell several nodes apart.
+  void sendReading(SensorKind sensor, float value)
+  {
+    Serial1.printf(sensorUartFormat, static_cast<unsigned>(sensorNodeId), static_cast<int>(sensor), value);
+  }
+
   constexpr uint32_t sensorSampleIntervalMs = 500;
   uint32_t lastSensorSampleAt = 0;
 
@@ -124,7 +131,7 @@ namespace
     const float voltage = getMedianNum(tdsSamplesRaw, tdsSampleCount) * tdsVref / 4096.0f;
     Serial.printf("tds_v=%.3f\n", voltage);
     if (validSensorValue(SensorKind::TdsVoltage, voltage))
-      Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::TdsVoltage), voltage);
+      sendReading(SensorKind::TdsVoltage, voltage);
   }
 #endif
 } // namespace
@@ -182,7 +189,7 @@ void loop()
   if (levelEdges.poll(now, readLevelWet(), levelChanged))
   {
     Serial.printf("water_level_edge=%s\n", levelChanged ? "wet" : "dry");
-    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), levelChanged ? 1.0 : 0.0);
+    sendReading(SensorKind::WaterLevel, levelChanged ? 1.0f : 0.0f);
   }
 #endif
 
@@ -213,7 +220,7 @@ void loop()
   Serial.printf("water_level=%s weight_g=%.2f\n", waterLevel, validWeight ? grams : NAN);
 
   if (validWeight)
-    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::Weight), grams);
+    sendReading(SensorKind::Weight, grams);
   if (USE_LEVEL)
-    Serial1.printf(sensorUartFormat, static_cast<int>(SensorKind::WaterLevel), wet ? 1.0 : 0.0);
+    sendReading(SensorKind::WaterLevel, wet ? 1.0f : 0.0f);
 }

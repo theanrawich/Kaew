@@ -213,8 +213,24 @@ function updateSensorCard(key, reading) {
   $(card.name).textContent = reading.sensor || key.toUpperCase();
 }
 
-function render({ latest, latestBySensor = {}, count }) {
-  $('device-count').innerHTML = `${latest ? '1' : '0'} <small>ตัว</small>`;
+const nodeName = (id) => (Number(id) === 0 ? 'Gateway' : `Node ${id}`);
+
+// Keep the history filter's device list in step with the nodes the cloud has heard from.
+function updateNodeOptions(nodes) {
+  const select = historyForm.elements.node;
+  const known = new Set([...select.options].map((option) => option.value));
+  for (const id of nodes) {
+    if (known.has(String(id))) continue;
+    select.add(new Option(nodeName(id), String(id)));
+  }
+  const options = [...select.options].slice(1).sort((a, b) => Number(a.value) - Number(b.value));
+  for (const option of options) select.add(option);
+}
+
+function render({ latest, latestBySensor = {}, nodes, count }) {
+  const nodeCount = nodes ? nodes.length : (latest ? 1 : 0);
+  $('device-count').innerHTML = `${nodeCount} <small>ตัว</small>`;
+  if (nodes) updateNodeOptions(nodes);
   $('reading-count').innerHTML = `${count} <small>ครั้ง</small>`;
   if (latest) {
     const value = Number(latest.value).toLocaleString();
@@ -277,6 +293,7 @@ async function loadSensorHistory(cursor) {
     for (const reading of readings) {
       const row = historyRows.insertRow();
       row.insertCell().textContent = historyDateFormat.format(new Date(reading.measuredAt ?? reading.timestamp));
+      row.insertCell().textContent = nodeName(reading.nodeId ?? 0);
       row.insertCell().textContent = reading.sensor;
       row.insertCell().textContent = Number(reading.value).toLocaleString();
       row.insertCell().textContent = reading.unit || '—';
@@ -303,6 +320,7 @@ function searchSensorHistory() {
   }
   historyQuery = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
   if (selected.get('sensor')) historyQuery.set('sensor', selected.get('sensor'));
+  if (selected.get('node')) historyQuery.set('node', selected.get('node'));
   historyMore.hidden = true;
   historyRows.replaceChildren();
   historyCursor = null;

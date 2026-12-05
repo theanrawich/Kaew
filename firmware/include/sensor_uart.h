@@ -5,7 +5,8 @@
 #include <cstdint>
 #include <cstdlib>
 
-enum class SensorKind : uint32_t {
+// One byte on the wire and in the Flash record; the numeric value is the frame's kind character.
+enum class SensorKind : uint8_t {
   Tds = 'T',
   Temperature = 'C',
   WaterLevel = 'L',
@@ -35,11 +36,24 @@ constexpr unsigned long sensorUartBaud = 115200;
 #endif
 constexpr int sensorNodeTxPin = UART_TX_PIN;
 constexpr int gatewayRxPin = UART_RX_PIN;
-constexpr char sensorUartFormat[] = "K1,%c,%.3f\n";
+
+// Node IDs identify who measured a reading. 0 is the gateway itself; each sensor node is
+// built with its own NODE_ID in 1..250 (platformio.ini), so several nodes can share one gateway.
+#ifndef NODE_ID
+#define NODE_ID 1
+#endif
+constexpr uint8_t gatewayNodeId = 0;
+constexpr uint8_t maxNodeId = 250;
+constexpr uint8_t legacyNodeId = 1;  // Old "K1" frames carried no ID and came from the one node.
+static_assert(NODE_ID >= 1 && NODE_ID <= 250, "NODE_ID must be in 1..250");
+constexpr uint8_t sensorNodeId = NODE_ID;
+
+// K2,<node id>,<kind>,<value>. The reader also accepts the old K1,<kind>,<value> frame.
+constexpr char sensorUartFormat[] = "K2,%u,%c,%.3f\n";
 
 class SensorUartReader {
 public:
-  bool push(char byte, SensorKind& sensor, float& value) {
+  bool push(char byte, uint8_t& nodeId, SensorKind& sensor, float& value) {
     if (byte != '\n') {
       if (used == sizeof(line) - 1 || byte == '\0') discard = true;
       if (!discard) line[used++] = byte;
@@ -48,20 +62,38 @@ public:
 
     if (used && line[used - 1] == '\r') --used;
     line[used] = '\0';
-    const bool hasFrame = !discard && used >= 6 && line[0] == 'K' && line[1] == '1' &&
-                          line[2] == ',' && line[4] == ',';
+    const bool hasFrame = !discard && used >= 6 && line[0] == 'K';
+    const bool legacy = hasFrame && line[1] == '1' && line[2] == ',' && line[4] == ',';
+    const bool current = hasFrame && line[1] == '2' && line[2] == ',';
     used = 0;
     discard = false;
-    if (!hasFrame) return false;
+    if (!legacy && !current) return false;
 
-    const auto kind = static_cast<SensorKind>(line[3]);
+    uint8_t node = legacyNodeId;
+    const char* rest = line + 3;  // "<kind>,<value>"
+    if (current) {
+      char* idEnd = nullptr;
+      const long id = std::strtol(line + 3, &idEnd, 10);
+      if (idEnd == line + 3 || *idEnd != ',' || id < 1 || id > maxNodeId) return false;
+      node = static_cast<uint8_t>(id);
+      rest = idEnd + 1;
+    }
+    if (rest[0] == '\0' || rest[1] != ',') return false;
+
+    const auto kind = static_cast<SensorKind>(rest[0]);
     char* end = nullptr;
-    const float parsed = std::strtof(line + 5, &end);
-    if (end == line + 5 || *end != '\0' || kind == SensorKind::Temperature ||
+    const float parsed = std::strtof(rest + 2, &end);
+    if (end == rest + 2 || *end != '\0' || kind == SensorKind::Temperature ||
         !validSensorValue(kind, parsed)) return false;
+    nodeId = node;
     sensor = kind;
     value = parsed;
     return true;
+  }
+
+  bool push(char byte, SensorKind& sensor, float& value) {
+    uint8_t ignored;
+    return push(byte, ignored, sensor, value);
   }
 
 private:
