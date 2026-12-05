@@ -102,23 +102,28 @@ function renderTranscripts(items = []) {
   });
   $('transcript-list').replaceChildren(...cards);
 }
-async function loadTranscripts() {
-  try {
-    const response = await fetch('/api/voice');
-    if (!response.ok) throw new Error('เชื่อมต่อไม่ได้');
-    const data = await response.json();
-    renderTranscripts(data.history || []);
-    $('voice-status').querySelector('span').textContent = data.history?.length ? 'รับข้อความจาก Gateway แล้ว' : 'รอรับเสียงจาก Gateway';
-  } catch { $('voice-status').querySelector('span').textContent = 'เชื่อมต่อไม่ได้'; }
+let voiceHistory = [];
+let voiceEvents = null;
+function showTranscripts() {
+  renderTranscripts(voiceHistory);
+  $('voice-status').querySelector('span').textContent = voiceHistory.length ? 'รับข้อความจาก Gateway แล้ว' : 'รอรับเสียงจาก Gateway';
 }
-let voicePollTimer = null;
+// The server pushes the full history on (re)connect, then each new transcript.
 function syncVoicePolling(active) {
-  if (active && voicePollTimer === null) {
-    loadTranscripts();
-    voicePollTimer = setInterval(loadTranscripts, 2000);
-  } else if (!active && voicePollTimer !== null) {
-    clearInterval(voicePollTimer);
-    voicePollTimer = null;
+  if (active && voiceEvents === null) {
+    voiceEvents = new EventSource('/api/voice/events');
+    voiceEvents.addEventListener('history', ({ data }) => {
+      voiceHistory = JSON.parse(data);
+      showTranscripts();
+    });
+    voiceEvents.onmessage = ({ data }) => {
+      voiceHistory = [JSON.parse(data), ...voiceHistory].slice(0, 50);
+      showTranscripts();
+    };
+    voiceEvents.onerror = () => { $('voice-status').querySelector('span').textContent = 'กำลังเชื่อมต่อใหม่'; };
+  } else if (!active && voiceEvents !== null) {
+    voiceEvents.close();
+    voiceEvents = null;
   }
 }
 
