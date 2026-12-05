@@ -330,22 +330,42 @@ bool temperaturePending = false;
 float lastTemperatureC = 25.0f;  // latest DS18B20 reading; 25 C only until the first one arrives
 bool haveTemperature = false;
 
-SensorDeadband deadband;  // Guarded by queueMutex.
+SensorDeadband deadband;  // Used only by loop().
+
+// loop() controls the pump, so it never writes Flash or waits for queueMutex itself.
+// It hands readings to kaew-store through this RAM queue; a Flash sector erase or an
+// upload holding the mutex then delays only kaew-store, not the pump stop.
+struct PendingReading {
+  int64_t capturedAt;
+  float value;
+  SensorKind sensor;
+  uint8_t nodeId;
+};
+constexpr UBaseType_t pendingReadingCapacity = 64;  // ~15 s of readings at the normal rate
+QueueHandle_t pendingReadings = nullptr;
 
 void enqueue(SensorKind sensor, float value, uint8_t nodeId = gatewayNodeId) {
-  if (!queueMutex) return;
+  if (!pendingReadings) return;
+  if (!deadband.shouldSend(sensor, value, millis(), nodeId)) return;
   const auto now = std::time(nullptr);
-  xSemaphoreTake(queueMutex, portMAX_DELAY);
-  if (!deadband.shouldSend(sensor, value, millis(), nodeId)) {
-    xSemaphoreGive(queueMutex);
-    return;
+  const PendingReading reading{now >= 1700000000 ? now : 0, value, sensor, nodeId};
+  if (xQueueSend(pendingReadings, &reading, 0) != pdPASS) {
+    Serial.println("Sensor RAM queue full: reading dropped");
   }
-  const auto result = outbox.append(sensor, value, now >= 1700000000 ? now : 0, nodeId);
-  xSemaphoreGive(queueMutex);
-  if (result == QueueAppend::DroppedOldest) {
-    Serial.println("Sensor Flash queue full: dropped oldest reading");
-  } else if (result == QueueAppend::Failed) {
-    Serial.println("Sensor reading could not be saved to Flash");
+}
+
+void storeReadings(void*) {
+  for (;;) {
+    PendingReading reading;
+    if (xQueueReceive(pendingReadings, &reading, portMAX_DELAY) != pdPASS) continue;
+    xSemaphoreTake(queueMutex, portMAX_DELAY);
+    const auto result = outbox.append(reading.sensor, reading.value, reading.capturedAt, reading.nodeId);
+    xSemaphoreGive(queueMutex);
+    if (result == QueueAppend::DroppedOldest) {
+      Serial.println("Sensor Flash queue full: dropped oldest reading");
+    } else if (result == QueueAppend::Failed) {
+      Serial.println("Sensor reading could not be saved to Flash");
+    }
   }
 }
 
@@ -533,7 +553,17 @@ void setup() {
 #endif
 
   if (queuePartition.begin() && outbox.begin(newQueueSequenceSeed())) queueMutex = xSemaphoreCreateMutex();
-  if (!queueMutex) Serial.println("Sensor Flash queue unavailable: check partition table");
+  if (queueMutex) {
+    pendingReadings = xQueueCreate(pendingReadingCapacity, sizeof(PendingReading));
+    if (!pendingReadings ||
+        xTaskCreate(storeReadings, "kaew-store", 4096, nullptr, TaskPriority::store, nullptr) != pdPASS) {
+      if (pendingReadings) vQueueDelete(pendingReadings);
+      pendingReadings = nullptr;
+      Serial.println("Could not start sensor storage task");
+    }
+  } else {
+    Serial.println("Sensor Flash queue unavailable: check partition table");
+  }
 
 #if __has_include("gateway_wifi.h")
   beginSensorPublisher();
