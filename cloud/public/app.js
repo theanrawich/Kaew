@@ -214,6 +214,38 @@ function updateSensorCard(key, reading) {
 }
 
 const nodeName = (id) => (Number(id) === 0 ? 'Gateway' : `Node ${id}`);
+const nodeOfflineAfterMs = 2 * 60 * 1000;
+const deviceCount = $('device-count');
+const deviceStatus = $('device-status');
+let nodeLastReceived = [];
+let nodeStatusTimer;
+
+function renderNodeStatus() {
+  clearTimeout(nodeStatusTimer);
+  const now = Date.now();
+  let nextChange = Infinity;
+  const statuses = nodeLastReceived.map(([id, receivedAt]) => {
+    const offlineAt = receivedAt + nodeOfflineAfterMs;
+    const online = now <= offlineAt;
+    if (online) nextChange = Math.min(nextChange, offlineAt + 1);
+    return `${nodeName(id)} · ${online ? 'Online' : 'Offline'}`;
+  });
+  if (!statuses.length) statuses.push('ยังไม่มีอุปกรณ์ส่งข้อมูล');
+  if (statuses.join('\n') !== [...deviceStatus.children].map((row) => row.textContent).join('\n')) {
+    deviceStatus.replaceChildren(...statuses.map((status) => {
+      const row = document.createElement('div');
+      row.textContent = status;
+      return row;
+    }));
+  }
+  if (Number.isFinite(nextChange)) {
+    nodeStatusTimer = setTimeout(renderNodeStatus, nextChange - now);
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && nodeLastReceived.length) renderNodeStatus();
+});
 
 // Keep the history filter's device list in step with the nodes the cloud has heard from.
 function updateNodeOptions(nodes) {
@@ -227,9 +259,16 @@ function updateNodeOptions(nodes) {
   for (const option of options) select.add(option);
 }
 
-function render({ latest, latestBySensor = {}, nodes, count }) {
-  const nodeCount = nodes ? nodes.length : (latest ? 1 : 0);
-  $('device-count').innerHTML = `${nodeCount} <small>ตัว</small>`;
+function render({ latest, latestBySensor = {}, latestByNode = {}, nodes, count }) {
+  const nodeIds = nodes ?? (latest ? [latest.nodeId ?? 0] : []);
+  nodeLastReceived = nodeIds.map((id) => {
+    const readings = Object.values(latestByNode[id] ?? {});
+    if (latest && (latest.nodeId ?? 0) === id) readings.push(latest);
+    const receivedAt = Math.max(...readings.map((reading) => Date.parse(reading.timestamp)).filter(Number.isFinite));
+    return [id, receivedAt];
+  });
+  deviceCount.innerHTML = `${nodeIds.length} <small>ตัว</small>`;
+  renderNodeStatus();
   if (nodes) updateNodeOptions(nodes);
   $('reading-count').innerHTML = `${count} <small>ครั้ง</small>`;
   if (latest) {
