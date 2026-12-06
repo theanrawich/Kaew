@@ -6382,12 +6382,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <path data-edge-from="gateway" data-edge-to="oled" data-edge-label="I²C · เวลาและสถานะ" data-edge-key="14" data-edge-id="gateway-to-oled" data-composition-points="493.5,176;493.5,142;703.5,142;703.5,108" data-composition-crossover="halo" data-composition-independent="true" d="M 493.5 176 L 493.5 150 Q 493.5 142 501.5 142 L 695.5 142 Q 703.5 142 703.5 134 L 703.5 108" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:15">
-          <path data-graph-role="automatic-crossover-underlay" d="M 413 214 L 288 214" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="gateway" data-edge-to="speaker" data-edge-label="I²S · เตือน / TTS" data-edge-key="15" data-edge-id="gateway-to-speaker" data-composition-points="413,214;288,214" data-composition-crossover="halo" data-composition-independent="true" d="M 413 214 L 288 214" class="a-emphasis" data-animate="edge" style="--step:12" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 413 221 L 288 221" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="gateway" data-edge-to="speaker" data-edge-label="I²S · เตือน / TTS" data-edge-key="15" data-edge-id="gateway-to-speaker" data-composition-points="413,221;288,221" data-composition-crossover="halo" data-composition-independent="true" d="M 413 221 L 288 221" class="a-emphasis" data-animate="edge" style="--step:12" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:16">
           <path data-graph-role="automatic-crossover-underlay" d="M 429 372 L 429 380 Q 429 388 421 388 L 301 388 Q 293 388 293 396 L 293 448" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
           <path data-edge-from="render" data-edge-to="telegram" data-edge-label="ส่งข้อความเตือน" data-edge-key="16" data-edge-id="render-to-telegram" data-composition-points="429,372;429,388;293,388;293,448" data-composition-crossover="halo" data-composition-independent="true" d="M 429 372 L 429 380 Q 429 388 421 388 L 301 388 Q 293 388 293 396 L 293 448" class="a-emphasis" data-animate="edge" style="--step:12" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:17">
+          <path data-graph-role="automatic-crossover-underlay" d="M 413 205.95 L 344 205.95 Q 336 205.95 336 197.95 L 336 86 Q 336 78 344 78 L 413 78" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="gateway" data-edge-to="sensor-node" data-edge-label="UART · ACK" data-edge-key="17" data-edge-id="gateway-to-node-ack" data-composition-points="413,205.95;336,205.95;336,78;413,78" data-composition-crossover="halo" data-composition-independent="true" d="M 413 205.95 L 344 205.95 Q 336 205.95 336 197.95 L 336 86 Q 336 78 344 78 L 413 78" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
 
         <!-- Components -->
@@ -6547,8 +6551,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text x="321" y="361" class="t-edge-default" font-size="8" text-anchor="middle">ประวัติ · SSE · ข้อความ</text>
         </g>
         <g data-detail="context" data-edge-from="sensor-node" data-edge-to="gateway" data-edge-label="UART · TDS · g · ระดับน้ำ" data-edge-key="2" data-edge-id="node-to-gateway">
-          <rect x="341" y="135" width="130" height="14" rx="3" class="c-mask"/>
-          <text x="406" y="145" class="t-edge-emphasis" font-size="8" text-anchor="middle">UART · TDS · g · ระดับน้ำ</text>
+          <rect x="345" y="143.5" width="130" height="14" rx="3" class="c-mask"/>
+          <text x="410" y="153.5" class="t-edge-emphasis" font-size="8" text-anchor="middle">UART · TDS · g · ระดับน้ำ</text>
         </g>
         <g data-detail="context" data-edge-from="gateway" data-edge-to="render" data-edge-label="อ่านคำสั่ง · ข้อมูล · WAV" data-edge-key="3" data-edge-id="gateway-to-render">
           <rect x="350.5" y="256" width="130" height="14" rx="3" class="c-mask"/>
@@ -6599,12 +6603,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text x="598.5" y="132" class="t-edge-default" font-size="8" text-anchor="middle">I²C · เวลาและสถานะ</text>
         </g>
         <g data-detail="context" data-edge-from="gateway" data-edge-to="speaker" data-edge-label="I²S · เตือน / TTS" data-edge-key="15" data-edge-id="gateway-to-speaker">
-          <rect x="304.7" y="194" width="91.6" height="14" rx="3" class="c-mask"/>
-          <text x="350.5" y="204" class="t-edge-emphasis" font-size="8" text-anchor="middle">I²S · เตือน / TTS</text>
+          <rect x="304.7" y="231" width="91.6" height="14" rx="3" class="c-mask"/>
+          <text x="350.5" y="241" class="t-edge-emphasis" font-size="8" text-anchor="middle">I²S · เตือน / TTS</text>
         </g>
         <g data-detail="context" data-edge-from="render" data-edge-to="telegram" data-edge-label="ส่งข้อความเตือน" data-edge-key="16" data-edge-id="render-to-telegram">
           <rect x="320" y="368" width="82" height="14" rx="3" class="c-mask"/>
           <text x="361" y="378" class="t-edge-emphasis" font-size="8" text-anchor="middle">ส่งข้อความเตือน</text>
+        </g>
+        <g data-detail="context" data-edge-from="gateway" data-edge-to="sensor-node" data-edge-label="UART · ACK" data-edge-key="17" data-edge-id="gateway-to-node-ack">
+          <rect x="307" y="121.975" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="336" y="131.975" class="t-edge-default" font-size="10" font-weight="500" textLength="54" lengthAdjust="spacingAndGlyphs" text-anchor="middle">UART · ACK</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
