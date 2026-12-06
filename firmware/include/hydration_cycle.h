@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -49,6 +50,9 @@ public:
   // in a row stops this refill. Only the level sensor locks the pump or asks for a tank refill.
   static constexpr float minFlowFraction = 0.3f;
   static constexpr unsigned maxWeakPulses = 2;
+  // The node reports weight every 500 ms, so the pump keeps running for up to one sample
+  // after the cup is full. Stop early by the water that one interval delivers.
+  static constexpr uint32_t weightSampleIntervalMs = 500;
   // Matches the reminder range the website may set; the cloud keeps the AI inside the user's choice.
   static constexpr unsigned minReminderMinutes = 5;
   static constexpr unsigned maxReminderMinutes = 180;
@@ -85,7 +89,7 @@ public:
     }
     absentSamples = 0;
     const bool wasPumping = pumpOn();
-    updateRefill(now);
+    updateRefill(now, true);
     if (wasPumping) return false;
 
     if (stableSamples == 0 || std::fabs(grams - stableAnchorG) > settings.stableChangeG) {
@@ -180,6 +184,14 @@ public:
     return 0;
   }
 
+  // Whether water may be poured into the cup right now, for any source (web, voice, AI):
+  // a fresh weight sample shows the cup on the scale with room below the full level,
+  // and the tank has water.
+  bool canPour(uint32_t now) const {
+    return enabled() && haveSample && now - sampledAt <= settings.maxSampleAgeMs &&
+           cupPresent() && waterMl() + stopMarginMl() < settings.maxWaterMl && !tankEmpty(now);
+  }
+
   bool pending() const { return activeEvent.id != 0; }
   const HydrationEvent& event() const { return activeEvent; }
   bool pumpOn() const { return refillPhase == RefillPhase::Pumping; }
@@ -218,7 +230,12 @@ private:
 
   // One gram of water is approximately one milliliter.
   float waterMl() const { return std::fmax(0.0f, weightG - settings.cupWeightG); }
-  bool reachedTarget() const { return waterMl() >= pumpTargetMl; }
+  bool cupPresent() const { return absentSamples == 0 && weightG >= settings.cupWeightG - settings.presenceToleranceG; }
+  float stopMarginMl() const { return settings.pumpFlowMlPerSecond * weightSampleIntervalMs / 1000.0f; }
+  // marginMl is water the running pump will still add before the next check.
+  bool reachedTarget(float marginMl = 0) const {
+    return waterMl() + marginMl >= std::fmin<float>(pumpTargetMl, settings.maxWaterMl);
+  }
 
   float minimumPulseGainG() const {
     const float expectedMl = pulseDurationMs * settings.pumpFlowMlPerSecond / 1000.0f;
@@ -254,6 +271,12 @@ private:
       stopForEmptyTank(now);
       return;
     }
+    // Never start the pump without a cup on the scale or into a cup that is already full.
+    if (!haveSample || !cupPresent() || reachedTarget()) {
+      recordRefill(cupPresent() ? HydrationRefillKind::TargetReached : HydrationRefillKind::CupRemoved, now);
+      refillPhase = RefillPhase::Idle;
+      return;
+    }
     refillPhase = RefillPhase::Pumping;
     phaseStartedAt = now;
     pulseDurationMs = durationForPulse(weightG);
@@ -264,16 +287,22 @@ private:
     recordRefill(HydrationRefillKind::PulseStarted, now);
   }
 
-  void updateRefill(uint32_t now) {
+  // freshWeight: called with a sample that just arrived.
+  void updateRefill(uint32_t now, bool freshWeight = false) {
     const uint32_t elapsed = now - phaseStartedAt;
     if (pumpOn()) {
-      if (reachedTarget()) {
-        recordRefill(HydrationRefillKind::TargetReached, now);
-        refillPhase = RefillPhase::Idle;
-      } else if (elapsed >= pulseDurationMs) {
+      // Until the next sample (or the end of this pulse) the pump keeps adding water,
+      // so stop that much early rather than overflow the cup.
+      const uint32_t untilNextCheckMs = elapsed >= pulseDurationMs ? 0
+          : std::min(weightSampleIntervalMs, pulseDurationMs - elapsed);
+      const float marginMl = freshWeight ? settings.pumpFlowMlPerSecond * untilNextCheckMs / 1000.0f : 0.0f;
+      if (elapsed >= pulseDurationMs) {
         recordRefill(HydrationRefillKind::PulseEnded, now);
         refillPhase = RefillPhase::Settling;
         phaseStartedAt = now;
+      } else if (reachedTarget(marginMl)) {
+        recordRefill(HydrationRefillKind::TargetReached, now);
+        refillPhase = RefillPhase::Idle;
       }
     } else if (refillPhase == RefillPhase::Settling && elapsed >= maxSettlingMs) {
       recordRefill(HydrationRefillKind::ScaleUnstable, now);
