@@ -556,6 +556,28 @@ tbody tr:hover td { background: var(--surface-2); }
 #management-status[data-state=error] { color: var(--danger-text); }
 #management-status[data-state=success] { color: var(--success); }
 
+/* ---------- Dashboard glance, goals, system ---------- */
+.stats.glance { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.glance .stat-value { font-size: 26px; letter-spacing: -.3px; }
+.stat-icon.water { background: var(--water-soft); color: var(--water); }
+.hydration-daily .panel-heading .text-button { flex: none; }
+.goal-panel .hydration-daily-form { margin-top: 18px; padding-top: 0; border-top: 0; }
+.goal-panel .hydration-daily-form .body-data-field { flex: 1 1 160px; max-width: none; }
+.goal-panel .hydration-daily-form .primary { min-height: 46px; min-width: 120px; }
+.body-data-panel { margin-top: 20px; }
+.body-data-panel .body-data-form { margin-top: 18px; }
+.system-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; margin-bottom: 20px; }
+.device-status { display: grid; gap: 8px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
+.device-status > div { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-family: var(--mono); font-size: 13px; }
+@media (max-width: 1100px) { .stats.glance { grid-template-columns: repeat(2, minmax(0, 1fr)); } .system-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .stats.glance { grid-template-columns: 1fr 1fr; }
+  .glance .stat-card { display: block; padding: 14px 16px; }
+  .glance .stat-value { font-size: 21px; }
+  .goal-panel .hydration-daily-form .body-data-field { flex-basis: 100%; }
+  .goal-panel .hydration-daily-form .primary { width: 100%; }
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
   .sensor-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }

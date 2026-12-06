@@ -19,6 +19,10 @@
         <a class="nav-link active" href="#dashboard" data-view="dashboard"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="8" rx="2"/><rect x="13.5" y="3.5" width="7" height="5" rx="2"/><rect x="13.5" y="11.5" width="7" height="9" rx="2"/><rect x="3.5" y="14.5" width="7" height="6" rx="2"/></svg></span><span class="nav-text nav-text-long">Dashboard</span><span class="nav-text nav-text-short">ภาพรวม</span></a>
       </div>
       <div class="nav-group">
+        <div class="nav-label">ของฉัน</div>
+        <a class="nav-link" href="#body-data" data-view="body-data"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></span><span class="nav-text nav-text-long">เป้าหมายของฉัน</span><span class="nav-text nav-text-short">เป้าหมาย</span></a>
+      </div>
+      <div class="nav-group">
         <div class="nav-label">อุปกรณ์</div>
         <a class="nav-link" href="#sensor" data-view="sensor"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3.5l2.5-6 4 12 2.5-6H21"/></svg></span><span class="nav-text nav-text-long">Sensor</span><span class="nav-text nav-text-short">เซนเซอร์</span><span class="nav-dot" aria-hidden="true"></span></a>
         <a class="nav-link" href="#actuator" data-view="actuator"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/></svg></span><span class="nav-text nav-text-long">Actuator</span><span class="nav-text nav-text-short">ปั๊มน้ำ</span></a>
@@ -29,9 +33,8 @@
         <a class="nav-link" href="/tts" data-view="tts"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5z"/><path d="M8 8h8M8 11.5h5" stroke-linecap="round"/></svg></span><span class="nav-text nav-text-long">Text To Speech</span><span class="nav-text nav-text-short">ให้พูด</span></a>
       </div>
       <div class="nav-group">
-        <div class="nav-label">ผู้ใช้และระบบ</div>
-        <a class="nav-link" href="#body-data" data-view="body-data"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="6.5" r="3"/><path d="M5.5 20.5v-2.5a6.5 6.5 0 0 1 13 0v2.5"/></svg></span><span class="nav-text nav-text-long">น้ำหนัก / ส่วนสูง</span><span class="nav-text nav-text-short">ร่างกาย</span></a>
-        <a class="nav-link" href="#management" data-view="management"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg></span><span class="nav-text nav-text-long">Data Management</span><span class="nav-text nav-text-short">จัดการข้อมูล</span></a>
+        <div class="nav-label">ระบบ</div>
+        <a class="nav-link" href="#management" data-view="management"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg></span><span class="nav-text nav-text-long">System</span><span class="nav-text nav-text-short">ระบบ</span></a>
       </div>
     </nav>
     <div class="sidebar-bottom"><span>Kaew</span><small>v1.0</small></div>
@@ -50,51 +53,26 @@
     <!-- Dashboard -->
     <section class="page" id="dashboard-view">
       <div class="heading">
-        <div><div class="eyebrow">Overview</div><h1>สวัสดี<span>.</span></h1><p>ภาพรวมการดื่มน้ำวันนี้และสถานะอุปกรณ์ Kaew ของคุณ</p></div>
-        <button class="primary" type="button" data-go="sensor">ดูข้อมูล Sensor <span aria-hidden="true">→</span></button>
+        <div><div class="eyebrow">Overview</div><h1>สวัสดี<span>.</span></h1><p>วันนี้ดื่มน้ำไปเท่าไหร่ และแก้ว Kaew ของคุณเป็นอย่างไรบ้าง</p></div>
       </div>
 
       <section class="panel hydration-daily" id="hydration-daily" aria-labelledby="hydration-daily-title">
         <div class="panel-heading">
-          <div><div class="eyebrow">Today</div><h3 id="hydration-daily-title">เป้าดื่มน้ำรายวัน</h3><p>รวมปริมาณที่บันทึกจากแก้ว Kaew ในแต่ละวันตามเวลาไทย และช่วงเวลาที่ AI ตั้งเตือนครั้งถัดไปได้</p></div>
+          <div><div class="eyebrow">Today</div><h3 id="hydration-daily-title">ดื่มน้ำวันนี้</h3></div>
+          <button type="button" class="text-button" data-go="body-data">ปรับเป้าหมาย →</button>
         </div>
         <p id="hydration-daily-summary" class="hydration-daily-summary" role="status">กำลังโหลดความคืบหน้า…</p>
         <progress id="hydration-daily-progress" aria-label="ความคืบหน้าเทียบกับเป้าดื่มน้ำรายวัน" hidden></progress>
-        <form id="hydration-daily-form" class="hydration-daily-form" hidden>
-          <label class="body-data-field" for="hydration-daily-goal"><span>เป้าต่อวัน</span><span class="body-data-input"><input id="hydration-daily-goal" type="number" inputmode="numeric" min="1" max="50000" step="1"><span>มล.</span></span></label>
-          <label class="body-data-field" for="reminder-min"><span>AI เตือนเร็วสุด</span><span class="body-data-input"><input id="reminder-min" type="number" inputmode="numeric" min="5" max="180" step="1" required><span>นาที</span></span></label>
-          <label class="body-data-field" for="reminder-max"><span>AI เตือนช้าสุด</span><span class="body-data-input"><input id="reminder-max" type="number" inputmode="numeric" min="5" max="180" step="1" required><span>นาที</span></span></label>
-          <button type="submit" class="primary">บันทึก</button>
-        </form>
-        <p id="hydration-daily-save-status" class="hydration-daily-save-status" role="status"></p>
       </section>
 
-      <div class="section-title"><div><h3>สรุปสถานะ</h3><p>สถานะล่าสุดของระบบเซนเซอร์</p></div><span class="today">LIVE</span></div>
-      <div class="stats">
-        <article class="stat-card"><div class="stat-top"><span>ค่าล่าสุด</span><span class="stat-icon lavender" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3.5l2.5-6 4 12 2.5-6H21"/></svg></span></div><div class="stat-value" id="dash-value">— <small>raw</small></div><div class="stat-foot" id="dash-time">รอข้อมูลจากเซนเซอร์</div></article>
-        <article class="stat-card"><div class="stat-top"><span>อุปกรณ์</span><span class="stat-icon mint" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8 15.5a5.5 5.5 0 0 1 8 0"/><circle cx="12" cy="19" r="1.2" fill="currentColor"/></svg></span></div><div class="stat-value" id="device-count">0 <small>ตัว</small></div><div class="stat-foot" id="device-status" aria-live="polite">รอข้อมูลจากอุปกรณ์</div></article>
-        <article class="stat-card"><div class="stat-top"><span>ข้อมูลเซนเซอร์</span><span class="stat-icon peach" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></svg></span></div><div class="stat-value" id="reading-count">0 <small>ครั้ง</small></div><div class="stat-foot">จำนวนรายการที่บันทึกใน Supabase</div></article>
+      <div class="section-title"><div><h3>แก้วของคุณตอนนี้</h3><p>อัปเดตอัตโนมัติเมื่อแก้วส่งข้อมูลมา</p></div></div>
+      <div class="stats glance">
+        <article class="stat-card"><div class="stat-top"><span>การเชื่อมต่อ</span><span class="stat-icon mint" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8 15.5a5.5 5.5 0 0 1 8 0"/><circle cx="12" cy="19" r="1.2" fill="currentColor"/></svg></span></div><div class="stat-value" id="dash-online">รอข้อมูล</div><div class="stat-foot" id="dash-online-note">กำลังตรวจสอบแก้ว</div></article>
+        <article class="stat-card"><div class="stat-top"><span>น้ำในถัง</span><span class="stat-icon water" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5Z"/></svg></span></div><div class="stat-value" id="dash-water">รอข้อมูล</div><div class="stat-foot" id="dash-water-note">ยังไม่ได้รับข้อมูล</div></article>
+        <article class="stat-card"><div class="stat-top"><span>คุณภาพน้ำ</span><span class="stat-icon lavender" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span></div><div class="stat-value" id="dash-quality">รอข้อมูล</div><div class="stat-foot" id="dash-quality-note">ยังไม่ได้รับข้อมูล</div></article>
+        <article class="stat-card"><div class="stat-top"><span>อุณหภูมิน้ำ</span><span class="stat-icon peach" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 4.5a2 2 0 0 1 4 0v9.3a4 4 0 1 1-4 0Z"/><path d="M12 10v6"/></svg></span></div><div class="stat-value" id="dash-temp">รอข้อมูล</div><div class="stat-foot" id="dash-temp-note">ยังไม่ได้รับข้อมูล</div></article>
       </div>
-
-      <div class="bottom-grid">
-        <article class="panel recent">
-          <div class="panel-heading"><div><h3>ข้อมูลล่าสุด</h3><p>รายการที่เซนเซอร์ส่งเข้ามา</p></div><button type="button" class="text-button" data-go="sensor">ดูทั้งหมด →</button></div>
-          <div class="table-wrap"><table><thead><tr><th>อุปกรณ์</th><th>ค่า</th><th>หน่วย</th><th>เวลาที่ได้รับ</th></tr></thead><tbody id="recent-body"><tr><td colspan="4" class="empty">ยังไม่มีข้อมูล · รอการเชื่อมต่อเซนเซอร์</td></tr></tbody></table></div>
-        </article>
-        <article class="panel connection">
-          <div class="panel-heading"><div><h3>API สำหรับ Gateway</h3><p>Endpoint ที่ฮาร์ดแวร์ใช้คุยกับ Cloud</p></div></div>
-          <div class="api-list">
-            <div class="api-row"><div><b>ส่งข้อมูลเซนเซอร์</b><small>POST /api/sensors</small></div></div>
-            <div class="api-row"><div><b>ถอดเสียงจากไมค์</b><small>POST /api/stt/typhoon</small></div></div>
-            <div class="api-row"><div><b>รับเสียงไปเล่นและแจ้งผล</b><small>GET /api/tts/next</small><small>POST /api/tts/ack</small></div></div>
-            <div class="api-row"><div><b>รับคำสั่งปั๊มและแจ้งผล</b><small>GET /api/actuator/next</small><small>POST /api/actuator/ack</small></div></div>
-            <div class="api-row"><div><b>แจ้งผลการตัดสินใจเติมน้ำ</b><small>POST /api/hydration/decision</small></div></div>
-            <div class="api-row"><div><b>แจ้งเตือนดื่มน้ำ</b><small>POST /api/reminders/drink</small></div></div>
-          </div>
-          <p class="api-note">ส่ง JSON เป็นชุดใน <code>readings</code> แต่ละรายการมี <code>id</code>, <code>sensor</code>, <code>value</code>, <code>unit</code> และ <code>measuredAt</code></p>
-        </article>
-      </div>
-      <footer>KAEW DEVICE CONSOLE <span>ออกแบบมาเพื่อการมอนิเตอร์ที่เรียบง่าย</span></footer>
+      <footer>KAEW <span>ดื่มน้ำให้พอ ทุกวัน</span></footer>
     </section>
 
     <!-- Sensor -->
@@ -199,22 +177,50 @@
 
     <!-- Body data -->
     <section class="page body-data-page hidden" id="body-data-view">
-      <div class="heading"><div><div class="eyebrow">Profile</div><h1>น้ำหนัก / ส่วนสูง<span>.</span></h1><p>ใช้คำนวณเป้าดื่มน้ำที่เหมาะกับคุณ</p></div><div class="voice-live"><i aria-hidden="true"></i><span>บันทึกในบัญชี Kaew</span></div></div>
-      <section class="panel body-data-panel" aria-label="กรอกน้ำหนักและส่วนสูง">
+      <div class="heading"><div><div class="eyebrow">My goals</div><h1>เป้าหมายของฉัน<span>.</span></h1><p>ข้อมูลร่างกายและเป้าดื่มน้ำที่ Kaew ใช้ดูแลคุณ</p></div><div class="voice-live"><i aria-hidden="true"></i><span>บันทึกในบัญชี Kaew</span></div></div>
+      <section class="panel goal-panel" id="goal-settings" aria-labelledby="goal-settings-title">
+        <div class="panel-heading"><div><h3 id="goal-settings-title">เป้าดื่มน้ำและการเตือน</h3><p>Kaew จะเตือนให้ดื่มน้ำในช่วงเวลาที่คุณกำหนด</p></div></div>
+        <form id="hydration-daily-form" class="hydration-daily-form" hidden>
+          <label class="body-data-field" for="hydration-daily-goal"><span>เป้าต่อวัน</span><span class="body-data-input"><input id="hydration-daily-goal" type="number" inputmode="numeric" min="1" max="50000" step="1"><span>มล.</span></span></label>
+          <label class="body-data-field" for="reminder-min"><span>เตือนเร็วสุดทุก</span><span class="body-data-input"><input id="reminder-min" type="number" inputmode="numeric" min="5" max="180" step="1" required><span>นาที</span></span></label>
+          <label class="body-data-field" for="reminder-max"><span>เตือนช้าสุดทุก</span><span class="body-data-input"><input id="reminder-max" type="number" inputmode="numeric" min="5" max="180" step="1" required><span>นาที</span></span></label>
+          <button type="submit" class="primary">บันทึก</button>
+        </form>
+        <p id="hydration-daily-save-status" class="hydration-daily-save-status" role="status"></p>
+      </section>
+      <section class="panel body-data-panel" aria-labelledby="body-data-title">
+        <div class="panel-heading"><div><h3 id="body-data-title">ข้อมูลร่างกาย</h3><p>ใช้คำนวณปริมาณน้ำที่เหมาะกับคุณ</p></div></div>
         <form id="body-data-form" class="body-data-form" autocomplete="off">
           <label class="body-data-field" for="body-weight"><span>น้ำหนัก</span><span class="body-data-input"><input id="body-weight" name="weight" type="number" min="0.1" max="999.9" step="0.1" inputmode="decimal" placeholder="เช่น 60" required><span>กก.</span></span></label>
           <label class="body-data-field" for="body-height"><span>ส่วนสูง</span><span class="body-data-input"><input id="body-height" name="height" type="number" min="0.1" max="999.9" step="0.1" inputmode="decimal" placeholder="เช่น 165" required><span>ซม.</span></span></label>
           <div class="body-data-actions"><p id="body-data-status" role="status" aria-live="polite"></p><button class="primary" type="submit">บันทึก</button></div>
         </form>
       </section>
-      <footer>KAEW DEVICE CONSOLE <span>ข้อมูลส่วนบุคคล</span></footer>
+      <footer>KAEW <span>ข้อมูลส่วนบุคคล</span></footer>
     </section>
 
     <!-- Data management -->
     <section class="page management-page hidden" id="management-view" aria-labelledby="management-title">
       <div class="heading">
-        <div><div class="eyebrow">System</div><h1 id="management-title">Data Management<span>.</span></h1><p>จัดการข้อมูลเซนเซอร์ที่จัดเก็บในระบบ</p></div>
-        <div class="voice-live"><i aria-hidden="true"></i><span>ข้อมูลเซนเซอร์</span></div>
+        <div><div class="eyebrow">System</div><h1 id="management-title">System<span>.</span></h1><p>สถานะอุปกรณ์ API สำหรับ Gateway และการจัดการข้อมูล</p></div>
+      </div>
+      <div class="system-grid">
+        <article class="panel">
+          <div class="panel-heading"><div><h3>สถานะอุปกรณ์</h3><p>ออฟไลน์เมื่อไม่ได้รับข้อมูลเกิน 2 นาที</p></div></div>
+          <div class="device-status" id="device-status" aria-live="polite">รอข้อมูลจากอุปกรณ์</div>
+        </article>
+        <article class="panel connection">
+          <div class="panel-heading"><div><h3>API สำหรับ Gateway</h3><p>Endpoint ที่ฮาร์ดแวร์ใช้คุยกับ Cloud</p></div></div>
+          <div class="api-list">
+            <div class="api-row"><div><b>ส่งข้อมูลเซนเซอร์</b><small>POST /api/sensors</small></div></div>
+            <div class="api-row"><div><b>ถอดเสียงจากไมค์</b><small>POST /api/stt/typhoon</small></div></div>
+            <div class="api-row"><div><b>รับเสียงไปเล่นและแจ้งผล</b><small>GET /api/tts/next</small><small>POST /api/tts/ack</small></div></div>
+            <div class="api-row"><div><b>รับคำสั่งปั๊มและแจ้งผล</b><small>GET /api/actuator/next</small><small>POST /api/actuator/ack</small></div></div>
+            <div class="api-row"><div><b>แจ้งผลการตัดสินใจเติมน้ำ</b><small>POST /api/hydration/decision</small></div></div>
+            <div class="api-row"><div><b>แจ้งเตือนดื่มน้ำ</b><small>POST /api/reminders/drink</small></div></div>
+          </div>
+          <p class="api-note">ส่ง JSON เป็นชุดใน <code>readings</code> แต่ละรายการมี <code>id</code>, <code>sensor</code>, <code>value</code>, <code>unit</code> และ <code>measuredAt</code></p>
+        </article>
       </div>
       <section class="panel management-panel" aria-labelledby="management-scope-title">
         <div class="management-content">
