@@ -59,6 +59,8 @@ public:
   static constexpr bool validReminderMinutes(unsigned minutes) {
     return minutes >= minReminderMinutes && minutes <= maxReminderMinutes;
   }
+  // The AI's refill waits until this long before the reminder rings, so the water is fresh.
+  static constexpr uint32_t refillLeadMs = 30000;
 
   explicit HydrationCycle(HydrationSettings settings) : settings(settings) {}
 
@@ -81,6 +83,7 @@ public:
       stableSamples = 0;
       if (pending() || refillPhase != RefillPhase::Idle) baselineReady = false;
       activeEvent = {};
+      refillScheduled = false;
       if (refilling()) recordRefill(HydrationRefillKind::CupRemoved, now);
       refillPhase = RefillPhase::Idle;
       if (absentSamples < 2) ++absentSamples;
@@ -129,6 +132,7 @@ public:
     baselineG = grams;
     if (!requestDecision || (!firstPlacement && !drank && !noDrink)) return false;
     handledFirstPlacement = true;
+    refillScheduled = false;
 
     if (++sequence == 0) ++sequence;
     activeEvent.id = sequence;
@@ -197,6 +201,23 @@ public:
   }
 
   bool pending() const { return activeEvent.id != 0; }
+  // An AI refill decided earlier and waiting for its time (refillLeadMs before the reminder).
+  bool scheduledRefill() const { return refillScheduled; }
+
+  // Starts the scheduled refill if the same cup is still on the scale, stable, and below
+  // the target. Returns false and keeps waiting while the scale is unsettled.
+  bool startScheduledRefill(uint32_t now) {
+    expireSample(now);
+    if (!refillScheduled || refilling() || !haveSample || !cupPresent() || !baselineReady ||
+        stableSamples < 3) return false;
+    refillScheduled = false;
+    pumpTargetMl = scheduledTargetMl;
+    if (reachedTarget()) return false;
+    pulsesStarted = 0;
+    weakPulses = 0;
+    startPulse(now);
+    return refilling();
+  }
   const HydrationEvent& event() const { return activeEvent; }
   bool pumpOn() const { return refillPhase == RefillPhase::Pumping; }
   bool refilling() const { return refillPhase != RefillPhase::Idle; }
@@ -217,6 +238,7 @@ public:
       return false;
     }
     canFillEvent = false;
+    refillScheduled = false;  // The full refill covers it.
     pumpTargetMl = settings.maxWaterMl;
     if (!refilling()) {
       pulsesStarted = 0;
@@ -327,16 +349,20 @@ private:
     // stable data from the same placement.
     refillPhase = RefillPhase::Idle;
     canFillEvent = false;
+    refillScheduled = false;
   }
 
   uint8_t apply(uint8_t minutes, uint16_t targetMl, uint32_t now) {
     activeEvent = {};
     if (canFillEvent && haveSample && baselineReady && stableSamples >= 3 &&
         weightG >= settings.cupWeightG - settings.presenceToleranceG && waterMl() < targetMl) {
-      pumpTargetMl = targetMl;
-      pulsesStarted = 0;
-      weakPulses = 0;
-      startPulse(now);
+      if (tankEmpty(now)) {
+        pumpTargetMl = targetMl;
+        recordRefill(HydrationRefillKind::TankEmpty, now);  // Report the dry tank right away.
+      } else {
+        scheduledTargetMl = targetMl;
+        refillScheduled = true;
+      }
     }
     return minutes;
   }
@@ -366,6 +392,8 @@ private:
   bool baselineReady = false;
   RefillPhase refillPhase = RefillPhase::Idle;
   bool canFillEvent = false;
+  bool refillScheduled = false;
+  uint16_t scheduledTargetMl = 0;
   bool haveTankLevel = false;
   bool tankWet = false;
   uint32_t tankLevelAt = 0;

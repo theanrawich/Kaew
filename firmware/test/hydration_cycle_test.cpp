@@ -22,6 +22,14 @@ void stable(HydrationCycle& cycle, float grams, uint32_t start) {
   }
 }
 
+// The AI decision, then the reminder reaching its refill time at once.
+uint8_t decide(HydrationCycle& cycle, uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now,
+               unsigned fallback = 0) {
+  const uint8_t result = cycle.resolve(id, minutes, targetMl, now, fallback);
+  cycle.startScheduledRefill(now);
+  return result;
+}
+
 void lift(HydrationCycle& cycle, uint32_t at) {
   feed(cycle, 0, at);
   feed(cycle, 0, at + 500);
@@ -45,7 +53,7 @@ int main() {
   auto first = cycle.event();
   assert(first.estimatedDrunkMl == 0 && first.waterLeftMl == 0);
   assert(first.minutesSincePrevious == -1);
-  assert(cycle.resolve(first.id, 25, 150, 1000) == 25);
+  assert(decide(cycle, first.id, 25, 150, 1000) == 25);
   assert(cycle.pumpOn());
   const auto firstPulse = cycle.takeRefillReport();
   assert(firstPulse.kind == HydrationRefillKind::PulseStarted && firstPulse.pulse == 1);
@@ -61,16 +69,16 @@ int main() {
   assert(cycle.event().noDrink && cycle.event().estimatedDrunkMl == 0);
   assert(cycle.event().waterLeftMl == 197);
   assert(cycle.event().minutesSincePrevious == -1);
-  assert(cycle.resolve(cycle.event().id, 25, 190, 3950) == 25 && !cycle.pumpOn());
+  assert(decide(cycle, cycle.event().id, 25, 190, 3950) == 25 && !cycle.pumpOn());
   lift(cycle, 4000);
   stable(cycle, 310, 5000);
   assert(cycle.pending());
   auto event = cycle.event();
   assert(event.estimatedDrunkMl == 87 && event.waterLeftMl == 110);
   assert(event.minutesSincePrevious == -1);
-  assert(cycle.resolve(event.id, 25, 150, 6000) == 25);
+  assert(decide(cycle, event.id, 25, 150, 6000) == 25);
   assert(cycle.pumpOn());
-  assert(cycle.resolve(event.id, 25, 150, 6000) == 0);
+  assert(decide(cycle, event.id, 25, 150, 6000) == 0);
   feed(cycle, 349, 6500);
   assert(cycle.pumpOn());
   feed(cycle, 350, 7000);
@@ -82,13 +90,13 @@ int main() {
   event = cycle.event();
   assert(cycle.tick(11000, false) == 20);
   assert(!cycle.pumpOn());
-  assert(cycle.resolve(event.id, 25, 220, 11001) == 0);
+  assert(decide(cycle, event.id, 25, 220, 11001) == 0);
   feed(cycle, 0, 11500);
   assert(!cycle.pumpOn());
   feed(cycle, 0, 12000);
   stable(cycle, 300, 12500);
   assert(cycle.pending() && cycle.event().noDrink);  // Same cup back, nothing drunk.
-  assert(cycle.resolve(cycle.event().id, 25, 0, 13600) == 25);
+  assert(decide(cycle, cycle.event().id, 25, 0, 13600) == 25);
 
   lift(cycle, 14000);
   stable(cycle, 260, 15000);
@@ -98,7 +106,7 @@ int main() {
     assert(cycle.tick(t, true) == 0);
   }
   feed(cycle, 260, 31000);
-  assert(cycle.resolve(event.id, 25, 150, 31000) == 0);
+  assert(decide(cycle, event.id, 25, 150, 31000) == 0);
   assert(cycle.tick(31000, true) == 20);
   assert(!cycle.pumpOn());
   assert(cycle.tick(32201, true) == 0);
@@ -106,10 +114,10 @@ int main() {
 
   HydrationCycle deadline(settings);
   stable(deadline, 400, 0);
-  assert(deadline.resolve(deadline.event().id, 25, 150, 1000) == 25);
+  assert(decide(deadline, deadline.event().id, 25, 150, 1000) == 25);
   lift(deadline, 1500);
   stable(deadline, 310, 2500);
-  assert(deadline.resolve(deadline.event().id, 25, 150, 3500) == 25);
+  assert(decide(deadline, deadline.event().id, 25, 150, 3500) == 25);
   for (uint32_t t = 4000; t <= 7500; t += 500) {
     feed(deadline, 320, t);
     deadline.tick(t, true);
@@ -138,7 +146,7 @@ int main() {
 
   HydrationCycle stale(settings);
   stable(stale, 200, 0);
-  assert(stale.resolve(stale.event().id, 25, 150, 1000) == 25);
+  assert(decide(stale, stale.event().id, 25, 150, 1000) == 25);
   stale.tick(2201, true);
   assert(!stale.refilling());
   const auto staleWeight = stale.takeRefillReport();
@@ -147,7 +155,7 @@ int main() {
   constexpr HydrationSettings calibrated{283, 190, 5, 4, 15, 1200, 1000, 12, 16.6f};
   HydrationCycle fromEmpty(calibrated);
   stable(fromEmpty, 283, 0);
-  assert(fromEmpty.resolve(fromEmpty.event().id, 25, 190, 1000) == 25);
+  assert(decide(fromEmpty, fromEmpty.event().id, 25, 190, 1000) == 25);
   unsigned starts = 0;
   float cupWeight = 283;
   uint32_t now = 1000;
@@ -175,7 +183,7 @@ int main() {
 
   HydrationCycle voiceExtendsPulse(calibrated);
   stable(voiceExtendsPulse, 453, 0);
-  assert(voiceExtendsPulse.resolve(voiceExtendsPulse.event().id, 25, 174, 1000) == 25);
+  assert(decide(voiceExtendsPulse, voiceExtendsPulse.event().id, 25, 174, 1000) == 25);
   assert(voiceExtendsPulse.requestFullRefill(1100));
   voiceExtendsPulse.tick(1500, true);
   assert(voiceExtendsPulse.pumpOn());
@@ -183,16 +191,16 @@ int main() {
   // The website's reminder range (5-180 min) and the offline fallback derived from it.
   HydrationCycle ranged(settings);
   stable(ranged, 400, 0);
-  assert(ranged.resolve(ranged.event().id, 4, 0, 1000) == 0);
-  assert(ranged.resolve(ranged.event().id, 181, 0, 1000) == 0);
-  assert(ranged.resolve(ranged.event().id, 180, 0, 1000, 45) == 180);
+  assert(decide(ranged, ranged.event().id, 4, 0, 1000) == 0);
+  assert(decide(ranged, ranged.event().id, 181, 0, 1000) == 0);
+  assert(decide(ranged, ranged.event().id, 180, 0, 1000, 45) == 180);
   lift(ranged, 2000);
   stable(ranged, 400, 3000);
   assert(ranged.pending());
   assert(ranged.tick(4000, false) == 45);  // Remembers the last fallback the cloud sent.
   lift(ranged, 5000);
   stable(ranged, 400, 6000);
-  assert(ranged.resolve(ranged.event().id, 5, 0, 7000, 0) == 5);  // 0 keeps the stored fallback.
+  assert(decide(ranged, ranged.event().id, 5, 0, 7000, 0) == 5);  // 0 keeps the stored fallback.
   lift(ranged, 8000);
   stable(ranged, 400, 9000);
   assert(ranged.tick(10000, false) == 45);
@@ -216,7 +224,7 @@ int main() {
   stable(removed, 200, 0);
   first = removed.event();
   feed(removed, 0, 1500);
-  assert(removed.resolve(first.id, 25, 150, 1500) == 0);
+  assert(decide(removed, first.id, 25, 150, 1500) == 0);
   assert(!removed.pumpOn());
 
   HydrationCycle fullRefill(settings);
@@ -224,7 +232,7 @@ int main() {
   stable(fullRefill, 300, 100);
   const auto placement = fullRefill.event();
   assert(fullRefill.requestFullRefill(1100));
-  assert(fullRefill.resolve(placement.id, 25, 150, 1150) == 25);
+  assert(decide(fullRefill, placement.id, 25, 150, 1150) == 25);
   feed(fullRefill, 350, 1600);
   assert(fullRefill.pumpOn());  // The automatic decision must not override a full refill.
   feed(fullRefill, 450, 2100);
@@ -248,7 +256,7 @@ int main() {
   HydrationCycle unknownTank(settings);
   assert(unknownTank.tankEmpty(0));
   stable(unknownTank, 200, 0);
-  assert(unknownTank.resolve(unknownTank.event().id, 25, 150, 1000) == 25);
+  assert(decide(unknownTank, unknownTank.event().id, 25, 150, 1000) == 25);
   assert(!unknownTank.refilling());
   assert(unknownTank.takeRefillReport().kind == HydrationRefillKind::TankEmpty);
 
@@ -257,7 +265,7 @@ int main() {
   dryTank.onTankLevel(false, 0);
   assert(dryTank.tankEmpty(0));
   stable(dryTank, 200, 0);
-  assert(dryTank.resolve(dryTank.event().id, 25, 150, 1000) == 25);
+  assert(decide(dryTank, dryTank.event().id, 25, 150, 1000) == 25);
   assert(!dryTank.refilling());
   assert(dryTank.takeRefillReport().kind == HydrationRefillKind::TankEmpty);
   assert(!dryTank.requestFullRefill(1000));
@@ -271,7 +279,7 @@ int main() {
   runsDry.onTankLevel(true, 0);
   stable(runsDry, 200, 0);
   runsDry.onTankLevel(true, 900);
-  assert(runsDry.resolve(runsDry.event().id, 25, 150, 1000) == 25 && runsDry.pumpOn());
+  assert(decide(runsDry, runsDry.event().id, 25, 150, 1000) == 25 && runsDry.pumpOn());
   runsDry.takeRefillReport();
   runsDry.onTankLevel(false, 1200);
   assert(!runsDry.pumpOn() && !runsDry.refilling());
@@ -282,7 +290,7 @@ int main() {
   staleTank.onTankLevel(true, 0);
   stable(staleTank, 200, 0);
   staleTank.onTankLevel(true, 1000);
-  assert(staleTank.resolve(staleTank.event().id, 25, 150, 1000) == 25 && staleTank.pumpOn());
+  assert(decide(staleTank, staleTank.event().id, 25, 150, 1000) == 25 && staleTank.pumpOn());
   feed(staleTank, 250, 2000);
   feed(staleTank, 260, 3000);
   staleTank.tick(3500, true);
@@ -297,7 +305,7 @@ int main() {
   constexpr HydrationSettings flowSettings{200, 250, 30, 4, 8, 1200, 4000, 5, 20};
   HydrationCycle trickle(flowSettings);
   stable(trickle, 200, 0);
-  assert(trickle.resolve(trickle.event().id, 25, 150, 1000) == 25 && trickle.pumpOn());
+  assert(decide(trickle, trickle.event().id, 25, 150, 1000) == 25 && trickle.pumpOn());
   for (uint32_t t = 1500; t <= 5000; t += 500) feed(trickle, 205, t);
   assert(!trickle.pumpOn() && trickle.refilling());  // 4 s pulse should give ~80 mL.
   stable(trickle, 210, 5500);
@@ -309,13 +317,13 @@ int main() {
   assert(!trickle.tankEmpty(12000));  // Only the level sensor reports an empty tank.
   lift(trickle, 12500);
   stable(trickle, 210, 13500);
-  assert(trickle.resolve(trickle.event().id, 25, 150, 14500) == 25);
+  assert(decide(trickle, trickle.event().id, 25, 150, 14500) == 25);
   assert(trickle.pumpOn());  // The next refill tries again.
 
   // Air in the line: a weak first pulse, then normal flow, keeps filling.
   HydrationCycle primed(flowSettings);
   stable(primed, 200, 0);
-  assert(primed.resolve(primed.event().id, 25, 150, 1000) == 25);
+  assert(decide(primed, primed.event().id, 25, 150, 1000) == 25);
   for (uint32_t t = 1500; t <= 5000; t += 500) feed(primed, 203, t);
   stable(primed, 203, 5500);
   assert(primed.pumpOn());
@@ -374,5 +382,23 @@ int main() {
     }
     assert(grams - 283 <= 190);
     assert(filling.takeRefillReport().kind == HydrationRefillKind::TargetReached);
+  }
+
+  // The AI refill waits for the gateway to say the reminder is near.
+  {
+    HydrationCycle later(settings);
+    stable(later, 200, 0);
+    assert(later.resolve(later.event().id, 25, 150, 1000) == 25);
+    assert(later.scheduledRefill() && !later.pumpOn());
+    stable(later, 200, 1500);
+    assert(later.startScheduledRefill(2500) && later.pumpOn() && !later.scheduledRefill());
+
+    HydrationCycle liftedFirst(settings);
+    stable(liftedFirst, 200, 0);
+    assert(liftedFirst.resolve(liftedFirst.event().id, 25, 150, 1000) == 25);
+    lift(liftedFirst, 1500);
+    assert(!liftedFirst.scheduledRefill());  // A lifted cup cancels the waiting refill.
+    stable(liftedFirst, 200, 2500);
+    assert(!liftedFirst.startScheduledRefill(3500) && !liftedFirst.pumpOn());
   }
 }
