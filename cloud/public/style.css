@@ -223,3 +223,7 @@ body.theme-dark .api-note code{background:#242629;color:#c4d89a}
 .actuator-note{font-size:12px;line-height:1.5}
 body.theme-dark .actuator-status-row #actuator-status[data-state=error]{color:#ff938d}
 body.theme-dark .actuator-status-row #actuator-status[data-state=queued]{color:#9be3a5}
+
+#device-badge{letter-spacing:0}
+#device-badge:not(.is-online) i{background:#969c93;box-shadow:none}
+#device-badge i{flex-shrink:0}

@@ -217,19 +217,35 @@ const nodeName = (id) => (Number(id) === 0 ? 'Gateway' : `Node ${id}`);
 const nodeOfflineAfterMs = 2 * 60 * 1000;
 const deviceCount = $('device-count');
 const deviceStatus = $('device-status');
+const deviceBadge = $('device-badge');
+const deviceBadgeLabel = deviceBadge.querySelector('span');
 let nodeLastReceived = [];
 let nodeStatusTimer;
+let hasCurrentSensorSnapshot = false;
+
+function setDeviceBadge(label, online = false) {
+  deviceBadge.classList.toggle('is-online', online);
+  if (deviceBadgeLabel.textContent !== label) deviceBadgeLabel.textContent = label;
+}
 
 function renderNodeStatus() {
   clearTimeout(nodeStatusTimer);
   const now = Date.now();
   let nextChange = Infinity;
+  let onlineCount = 0;
   const statuses = nodeLastReceived.map(([id, receivedAt]) => {
     const offlineAt = receivedAt + nodeOfflineAfterMs;
     const online = now <= offlineAt;
-    if (online) nextChange = Math.min(nextChange, offlineAt + 1);
+    if (online) {
+      onlineCount += 1;
+      nextChange = Math.min(nextChange, offlineAt + 1);
+    }
     return `${nodeName(id)} · ${online ? 'Online' : 'Offline'}`;
   });
+  if (hasCurrentSensorSnapshot) {
+    if (onlineCount) setDeviceBadge(`อุปกรณ์ Online ${onlineCount}/${statuses.length}`, true);
+    else setDeviceBadge(statuses.length ? 'อุปกรณ์ Offline' : 'ยังไม่มีอุปกรณ์');
+  }
   if (!statuses.length) statuses.push('ยังไม่มีอุปกรณ์ส่งข้อมูล');
   if (statuses.join('\n') !== [...deviceStatus.children].map((row) => row.textContent).join('\n')) {
     deviceStatus.replaceChildren(...statuses.map((status) => {
@@ -295,9 +311,17 @@ function render({ latest, latestBySensor = {}, latestByNode = {}, nodes, count }
   }
 }
 const sensorEvents = new EventSource('/api/sensors/events');
-sensorEvents.onmessage = ({ data }) => render(JSON.parse(data));
-sensorEvents.onopen = () => { $('sensor-status').textContent = 'เชื่อมต่อแล้ว'; };
-sensorEvents.onerror = () => { $('sensor-status').textContent = 'กำลังเชื่อมต่อใหม่'; };
+sensorEvents.onmessage = ({ data }) => {
+  const snapshot = JSON.parse(data);
+  hasCurrentSensorSnapshot = true;
+  render(snapshot);
+};
+sensorEvents.onopen = () => { $('sensor-status').textContent = 'เชื่อมต่อกับ Cloud แล้ว'; };
+sensorEvents.onerror = () => {
+  hasCurrentSensorSnapshot = false;
+  setDeviceBadge('กำลังเชื่อมต่อใหม่');
+  $('sensor-status').textContent = 'กำลังเชื่อมต่อใหม่';
+};
 const historyForm = $('sensor-history-form');
 const historyRows = $('sensor-history-rows');
 const historyStatus = $('sensor-history-status');
