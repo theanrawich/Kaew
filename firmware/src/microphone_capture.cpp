@@ -119,9 +119,12 @@ void wavHeader(uint8_t *wav, size_t pcmBytes) {
   memcpy(wav + 36, "data", 4); put32(wav + 40, pcmBytes);
 }
 
-bool isFullRefillTranscript(const String& response) {
+bool isFullRefillCommand(const String& response) {
   JsonDocument transcript;
-  if (deserializeJson(transcript, response) || !transcript["text"].is<const char*>()) return false;
+  if (deserializeJson(transcript, response)) return false;
+  if (transcript["command"] == "full_refill") return true;
+  // Keep the exact voice command working with cloud versions that only return text.
+  if (!transcript["text"].is<const char*>()) return false;
   String text = transcript["text"].as<const char*>();
   text.trim();
   text.replace(" ", "");
@@ -172,7 +175,7 @@ void sendWav(Clip &clip) {
   http.addHeader("Content-Type", "audio/wav");
   int code = http.POST(wav, wavHeaderSize + pcmBytes);
   if (code == 201 && millis() - clip.capturedAt <= maxVoiceCommandAgeMs &&
-      isFullRefillTranscript(http.getString())) {
+      isFullRefillCommand(http.getString())) {
     xQueueOverwrite(voiceFullRefillRequests, &clip.capturedAt);
   }
   http.end();

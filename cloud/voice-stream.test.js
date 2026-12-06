@@ -4,12 +4,38 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 
-// Answers Typhoon ASR inside the server process so no real API is called.
+// Replies from Typhoon inside the server process so no real API is called.
 const typhoonStub = 'data:text/javascript,' + encodeURIComponent(`
+  const clips = [
+    ['สวัสดี', null],
+    ['แก้วเติมน้ำเติมแก้ว', 'FULL_REFILL'],
+    ['แก้วอย่าเติมน้ำให้เต็มแก้ว', 'FULL_REFILL'],
+    ['ช่วยบอกแก้วเติมน้ำเติมแก้ว', null],
+    ['แก้ว เติมน้ำให้เต็มแก้ว!', null],
+    ['แก้ว เติมน้ำเต็มแก้ว', 'FULL_REFILL'],
+    ['แก้ว เติมน้ำเต็มแก้ว', 'NONE'],
+    ['แก้ว เติมน้ำเต็มแก้ว', 'provider error'],
+    ['แก้ว เติมน้ำเต็มแก้ว', 'FULL_REFILL?'],
+    ['แก้ว วันนี้วันอะไร', 'NONE'],
+    ['แก้ว', 'NONE'],
+  ];
+  const forwarded = [];
+  process.on('message', () => process.send(forwarded));
+  let clip;
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (url, options) => String(url).startsWith('https://api.opentyphoon.ai/')
-    ? Promise.resolve(Response.json({ text: 'สวัสดี' }))
-    : realFetch(url, options);
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith('/audio/transcriptions')) {
+      clip = clips.shift();
+      return Response.json({ text: clip[0] });
+    }
+    if (String(url).endsWith('/chat/completions')) {
+      const { messages } = JSON.parse(options.body);
+      forwarded.push(messages.at(-1).content);
+      if (clip[1] === null || clip[1] === 'provider error') return new Response(null, { status: 503 });
+      return Response.json({ choices: [{ message: { content: clip[1] } }] });
+    }
+    return realFetch(url, options);
+  };
 `);
 
 function gatewayWav() {
@@ -23,7 +49,7 @@ function gatewayWav() {
   return Buffer.concat([header, pcm]);
 }
 
-test('voice page receives history and new transcripts over SSE', { timeout: 10000 }, async (t) => {
+test('STT forwards every wake-word transcript and returns validated refill commands', { timeout: 10000 }, async (t) => {
   const supabase = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
@@ -36,6 +62,7 @@ test('voice page receives history and new transcripts over SSE', { timeout: 1000
   t.after(() => { supabase.closeAllConnections(); supabase.close(); });
 
   const server = spawn(process.execPath, ['--import', typhoonStub, 'cloud/server.js'], {
+    stdio: ['ignore', 'pipe', 'inherit', 'ipc'],
     env: {
       ...process.env,
       PORT: '0',
@@ -84,15 +111,39 @@ test('voice page receives history and new transcripts over SSE', { timeout: 1000
 
   assert.equal(await nextEvent(), 'event: history\ndata: []');
 
-  const posted = await fetch(origin + '/api/stt/typhoon', {
+  const postClip = () => fetch(origin + '/api/stt/typhoon', {
     method: 'POST',
     headers: { Authorization: 'Bearer test-gateway-token', 'Content-Type': 'audio/wav' },
     body: gatewayWav(),
   });
-  assert.equal(posted.status, 201);
-  const item = await posted.json();
-  assert.equal(item.text, 'สวัสดี');
-  assert.equal(await nextEvent(), 'data: ' + JSON.stringify(item));
+
+  const voiceCases = [
+    ['สวัสดี', undefined],
+    ['แก้วเติมน้ำเติมแก้ว', 'full_refill'],
+    ['แก้วอย่าเติมน้ำให้เต็มแก้ว', undefined],
+    ['ช่วยบอกแก้วเติมน้ำเติมแก้ว', undefined],
+    ['แก้ว เติมน้ำให้เต็มแก้ว!', 'full_refill'],
+    ['แก้ว เติมน้ำเต็มแก้ว', 'full_refill'],
+    ['แก้ว เติมน้ำเต็มแก้ว', undefined],
+    ['แก้ว เติมน้ำเต็มแก้ว', undefined],
+    ['แก้ว เติมน้ำเต็มแก้ว', undefined],
+    ['แก้ว วันนี้วันอะไร', undefined],
+    ['แก้ว', undefined],
+  ];
+  for (const [text, command] of voiceCases) {
+    const reply = await postClip();
+    assert.equal(reply.status, 201);
+    const transcript = await reply.json();
+    assert.equal(transcript.text, text);
+    assert.equal(transcript.command, command, text);
+    assert.deepEqual(JSON.parse((await nextEvent()).slice('data: '.length)), {
+      text, timestamp: transcript.timestamp,
+    });
+  }
+
+  const forwarded = once(server, 'message');
+  server.send('forwarded');
+  assert.deepEqual((await forwarded)[0], voiceCases.map(([text]) => text).filter((text) => text.startsWith('แก้ว')));
 
   // Logging out closes the open stream.
   await fetch(origin + '/logout', {
