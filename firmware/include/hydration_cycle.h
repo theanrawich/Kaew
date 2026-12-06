@@ -164,6 +164,10 @@ public:
     return !haveTankLevel || !tankWet || now - tankLevelAt > maxTankLevelAgeMs;
   }
 
+  // A fresh report that actually says dry or wet; a missing or stale report is neither.
+  bool tankReportsDry(uint32_t now) const { return freshTankLevel(now) && !tankWet; }
+  bool tankReportsWet(uint32_t now) const { return freshTankLevel(now) && tankWet; }
+
   // fallback is the offline reminder the cloud derived from the user's range; 0 keeps the current one.
   uint8_t resolve(uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now, unsigned fallback = 0) {
     expireSample(now);
@@ -229,6 +233,7 @@ private:
   static constexpr uint32_t maxSettlingMs = 5000;
 
   // One gram of water is approximately one milliliter.
+  bool freshTankLevel(uint32_t now) const { return haveTankLevel && now - tankLevelAt <= maxTankLevelAgeMs; }
   float waterMl() const { return std::fmax(0.0f, weightG - settings.cupWeightG); }
   bool cupPresent() const { return absentSamples == 0 && weightG >= settings.cupWeightG - settings.presenceToleranceG; }
   float stopMarginMl() const { return settings.pumpFlowMlPerSecond * weightSampleIntervalMs / 1000.0f; }

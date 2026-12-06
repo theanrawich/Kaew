@@ -19,6 +19,18 @@ inline SensorLabel labelFor(SensorKind sensor) {
   return {"", ""};
 }
 
+// Telegram messages the cloud sends for the gateway; the cloud picks the text by name.
+enum class AlertKind : uint8_t { Drink, TankEmpty, LowFlow };
+
+inline const char* alertName(AlertKind kind) {
+  switch (kind) {
+    case AlertKind::Drink: return "drink";
+    case AlertKind::TankEmpty: return "tank-empty";
+    case AlertKind::LowFlow: return "low-flow";
+  }
+  return "drink";
+}
+
 #if __has_include("gateway_wifi.h")
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -61,11 +73,11 @@ inline void formatReadingId(uint64_t sequence, char (&id)[34]) {
 }
 
 // Called by the upload task, which owns the HTTPS client for both endpoints.
-inline int publishDrinkReminder(uint64_t sequence) {
+inline int publishAlert(uint64_t sequence, AlertKind kind) {
   char id[34];
   formatReadingId(sequence, id);
-  char payload[50];
-  snprintf(payload, sizeof(payload), "{\"eventId\":\"%s\"}", id);
+  char payload[80];
+  snprintf(payload, sizeof(payload), "{\"eventId\":\"%s\",\"kind\":\"%s\"}", id, alertName(kind));
 
   if (!ensureCloudDns() || !sensorRequest.begin(sensorClient, reminderEndpoint)) return -1;
   sensorRequest.addHeader("Content-Type", "application/json");

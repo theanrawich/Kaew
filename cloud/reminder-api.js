@@ -1,15 +1,21 @@
 const retentionMs = 5 * 60_000;
 const maxEvents = 256;
+// The gateway names the alert; old firmware sends no kind and means the drink reminder.
+const alertTexts = {
+  drink: 'Kaew ⏰ ถึงเวลาดื่มน้ำแล้ว ยกแก้วขึ้นเพื่อหยุดเสียงเตือน',
+  'tank-empty': 'Kaew 🚱 น้ำในแท้งก์หมดแล้ว ปั๊มถูกล็อกไว้จนกว่าจะเติมน้ำ',
+  'low-flow': 'Kaew ⚠️ ปั๊มทำงานแต่น้ำในแก้วแทบไม่เพิ่ม หยุดเติมแล้ว ตรวจน้ำในแท้งก์และสายยาง',
+};
 
 export function createReminderApi({ token, chatId, send, readBody, authorizeDevice, request = fetch }) {
   const events = new Map();
 
-  async function sendTelegram() {
+  async function sendTelegram(text) {
     try {
       const response = await request(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: 'Kaew ⏰ ถึงเวลาดื่มน้ำแล้ว ยกแก้วขึ้นเพื่อหยุดเสียงเตือน' }),
+        body: JSON.stringify({ chat_id: chatId, text }),
         redirect: 'error',
         signal: AbortSignal.timeout(8000),
       });
@@ -28,15 +34,17 @@ export function createReminderApi({ token, chatId, send, readBody, authorizeDevi
     if (!/^\d+:[\w-]+$/.test(token) || !chatId) return send(res, 503, { error: 'Telegram ยังไม่ได้ตั้งค่า' });
 
     let eventId;
+    let kind;
     try {
       const raw = await readBody(req, 1024);
-      eventId = JSON.parse(raw.toString('utf8'))?.eventId;
+      ({ eventId, kind = 'drink' } = JSON.parse(raw.toString('utf8')) ?? {});
     } catch (error) {
       return send(res, error instanceof RangeError ? 413 : 400, { error: 'ข้อมูลแจ้งเตือนไม่ถูกต้อง' });
     }
     if (typeof eventId !== 'string' || !/^[0-9a-f]{12}-[1-9][0-9]{0,19}$/.test(eventId)) {
       return send(res, 400, { error: 'รหัสแจ้งเตือนไม่ถูกต้อง' });
     }
+    if (!Object.hasOwn(alertTexts, kind)) return send(res, 400, { error: 'ประเภทแจ้งเตือนไม่ถูกต้อง' });
 
     const now = Date.now();
     for (const [id, event] of events) {
@@ -47,7 +55,7 @@ export function createReminderApi({ token, chatId, send, readBody, authorizeDevi
     if (!event) {
       if (events.size >= maxEvents) return send(res, 503, { error: 'คิวแจ้งเตือนเต็ม' });
       event = { expiresAt: Infinity };
-      event.delivery = sendTelegram().then((delivered) => {
+      event.delivery = sendTelegram(alertTexts[kind]).then((delivered) => {
         if (delivered) event.expiresAt = Date.now() + retentionMs;
         else events.delete(eventId);
         return delivered;
