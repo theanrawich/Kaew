@@ -7,7 +7,8 @@ const alertTexts = {
   'low-flow': 'Kaew ⚠️ ปั๊มทำงานแต่น้ำในแก้วแทบไม่เพิ่ม หยุดเติมแล้ว ตรวจน้ำในแท้งก์และสายยาง',
 };
 
-export function createReminderApi({ token, chatId, send, readBody, authorizeDevice, request = fetch }) {
+// `announce(kind)` runs once per new event id (gateway retries do not repeat it), e.g. to speak the alert.
+export function createReminderApi({ token, chatId, send, readBody, authorizeDevice, request = fetch, announce = () => {} }) {
   const events = new Map();
 
   async function sendTelegram(text) {
@@ -54,13 +55,17 @@ export function createReminderApi({ token, chatId, send, readBody, authorizeDevi
     let event = events.get(eventId);
     if (!event) {
       if (events.size >= maxEvents) return send(res, 503, { error: 'คิวแจ้งเตือนเต็ม' });
-      event = { expiresAt: Infinity };
-      event.delivery = sendTelegram(alertTexts[kind]).then((delivered) => {
-        if (delivered) event.expiresAt = Date.now() + retentionMs;
-        else events.delete(eventId);
+      event = { kind, delivery: null, expiresAt: Infinity };
+      Promise.resolve().then(() => announce(kind)).catch(() => console.warn('Spoken alert failed'));
+      events.set(eventId, event);
+    }
+    if (!event.delivery) {
+      event.expiresAt = Infinity;
+      event.delivery = sendTelegram(alertTexts[event.kind]).then((delivered) => {
+        event.expiresAt = Date.now() + retentionMs;
+        if (!delivered) event.delivery = null;
         return delivered;
       });
-      events.set(eventId, event);
     }
 
     if (await event.delivery) {

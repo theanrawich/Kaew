@@ -189,7 +189,31 @@ function authorizeDevice(req, res) {
 
 const bodyDataApi = createBodyDataApi({ send, readBody });
 const sensorApi = createSensorApi({ send, readBody, authorizeDevice });
+// Alerts the gateway should also say aloud; the speaker task picks them up from the TTS queue.
+const spokenAlerts = {
+  'tank-empty': 'น้ำในแท็งก์หมดแล้ว กรุณาเติมน้ำ',
+};
+const spokenAlertAudio = new Map();
+async function speakAlert(kind) {
+  const text = spokenAlerts[kind];
+  if (!text || ttsQueue.length + ttsPending >= 10) return;
+  const voice = 'th-TH-PremwadeeNeural';
+  ttsPending += 1;
+  try {
+    if (!spokenAlertAudio.has(kind)) {
+      spokenAlertAudio.set(kind, synthesizeEdgeWav(text, voice, 100).catch((error) => {
+        spokenAlertAudio.delete(kind);
+        throw error;
+      }));
+    }
+    const audio = await spokenAlertAudio.get(kind);
+    ttsQueue.push({ id: randomUUID(), text, voice, audio, createdAt: new Date().toISOString() });
+  } finally {
+    ttsPending -= 1;
+  }
+}
 const receiveReminder = createReminderApi({
+  announce: speakAlert,
   token: process.env.KAEW_TELEGRAM_TOKEN?.trim(),
   chatId: process.env.KAEW_TELEGRAM_CHAT_ID?.trim(),
   send,

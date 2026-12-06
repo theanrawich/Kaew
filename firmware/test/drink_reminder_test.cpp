@@ -82,5 +82,22 @@ int main() {
   index = alarmBeepFrames * 2;  // beep resumes
   fillAlarmFrames(stereo, 4, index);
   assert(stereo[0] == static_cast<uint16_t>(alarmAmplitude));
+
+  // Tank-empty cue: beeps, then silence, three bursts, then silent for good.
+  index = 0;
+  assert(fillTankCueFrames(stereo, 256, index));
+  assert(index == 256 && stereo[0] == static_cast<uint16_t>(alarmAmplitude) && stereo[0] == stereo[1]);
+  assert(stereo[16 * 2] == static_cast<uint16_t>(-alarmAmplitude));  // 500 Hz: 32 samples per cycle
+  index = tankCueBeepFrames;  // gap between beeps
+  fillTankCueFrames(stereo, 256, index);
+  for (int i = 0; i < 512; ++i) assert(stereo[i] == 0);
+  index = tankCueBurstFrames;  // second burst starts with a beep
+  fillTankCueFrames(stereo, 4, index);
+  assert(stereo[0] == static_cast<uint16_t>(alarmAmplitude));
+  index = tankCueTotalFrames - 4;
+  assert(!fillTankCueFrames(stereo, 4, index));
+  index = tankCueTotalFrames;
+  assert(!fillTankCueFrames(stereo, 256, index));
+  for (int i = 0; i < 512; ++i) assert(stereo[i] == 0);
   return 0;
 }
