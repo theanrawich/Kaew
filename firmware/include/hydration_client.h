@@ -47,7 +47,8 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
 
   WiFiClientSecure client;
   client.setCACert(renderCa);
-  client.setHandshakeTimeout(3);
+  // Connect (2.5 s) + handshake (6 s) still leaves room in the 15 s response window.
+  client.setHandshakeTimeout(6);
   HTTPClient http;
   http.setConnectTimeout(2500);
   http.setTimeout(13500);
@@ -62,7 +63,11 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   const int status = http.POST(payload);
   const String response = status == 200 ? http.getString() : String();
   http.end();
-  if (status != 200 || response.length() > 256) return false;
+  if (status != 200) {
+    gatewayLog("Hydration", "decision request failed (HTTP %d)", status);
+    return false;
+  }
+  if (response.length() > 256) return false;
 
   JsonDocument result;
   if (deserializeJson(result, response)) return false;
