@@ -46,8 +46,8 @@ test('forwards the summary and returns a validated decision for the same round',
 
 test('rejects malformed or out-of-bounds Typhoon decisions', async () => {
   for (const reply of [
-    'not JSON', '{"remind_in_minutes":14,"target_water_ml":150}',
-    '{"remind_in_minutes":91,"target_water_ml":150}',
+    'not JSON', '{"remind_in_minutes":25.5,"target_water_ml":150}',
+    '{"remind_in_minutes":"25","target_water_ml":150}',
     '{"remind_in_minutes":25,"target_water_ml":251}',
     '{"remind_in_minutes":25,"target_water_ml":-1}',
     '{"remind_in_minutes":25,"target_water_ml":1.5}',
@@ -198,4 +198,29 @@ test('forwards recorded daily progress to AI and never records a first placement
     eventId: 'initial', first_placement: true, estimated_drunk_ml: 0,
     water_left_ml: 0, max_water_ml: 190,
   }, {})).status, 200);
+});
+
+test('keeps the reminder inside the range saved on the website and tells the Gateway its fallback', async () => {
+  const api = (reply, range, [min, max] = [range?.reminder_min_minutes, range?.reminder_max_minutes]) => fixture(async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.ok(messages[0].content.includes(`remind_in_minutes (${min} to ${max})`));
+    return completion(reply);
+  }, { dailyProgress: async () => ({ total_today_ml: 0, goal_today_ml: null, ...range }) })(event, {});
+
+  const wide = { reminder_min_minutes: 5, reminder_max_minutes: 180 };
+  assert.deepEqual((await api('{"remind_in_minutes":150,"target_water_ml":150}', wide)).body,
+    { eventId: event.eventId, remind_in_minutes: 150, target_water_ml: 150, fallback_minutes: 20 });
+
+  const late = { reminder_min_minutes: 45, reminder_max_minutes: 60 };
+  const early = await api('{"remind_in_minutes":20,"target_water_ml":150}', late);
+  assert.equal(early.body.remind_in_minutes, 45);
+  assert.equal(early.body.fallback_minutes, 45);
+  assert.equal((await api('{"remind_in_minutes":200,"target_water_ml":150}', late)).body.remind_in_minutes, 60);
+
+  // Without a readable range the defaults apply and the Gateway keeps its own fallback.
+  for (const broken of [undefined, { reminder_min_minutes: 90, reminder_max_minutes: 15 }]) {
+    const { body } = await api('{"remind_in_minutes":100,"target_water_ml":150}', broken, [15, 90]);
+    assert.equal(body.remind_in_minutes, 90);
+    assert.equal(body.fallback_minutes, undefined);
+  }
 });

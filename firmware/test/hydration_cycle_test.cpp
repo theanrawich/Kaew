@@ -166,6 +166,23 @@ int main() {
   voiceExtendsPulse.tick(1500, true);
   assert(voiceExtendsPulse.pumpOn());
 
+  // The website's reminder range (5-180 min) and the offline fallback derived from it.
+  HydrationCycle ranged(settings);
+  stable(ranged, 400, 0);
+  assert(ranged.resolve(ranged.event().id, 4, 0, 1000) == 0);
+  assert(ranged.resolve(ranged.event().id, 181, 0, 1000) == 0);
+  assert(ranged.resolve(ranged.event().id, 180, 0, 1000, 45) == 180);
+  lift(ranged, 2000);
+  stable(ranged, 400, 3000);
+  assert(ranged.pending());
+  assert(ranged.tick(4000, false) == 45);  // Remembers the last fallback the cloud sent.
+  lift(ranged, 5000);
+  stable(ranged, 400, 6000);
+  assert(ranged.resolve(ranged.event().id, 5, 0, 7000, 0) == 5);  // 0 keeps the stored fallback.
+  lift(ranged, 8000);
+  stable(ranged, 400, 9000);
+  assert(ranged.tick(10000, false) == 45);
+
   HydrationCycle offline(settings);
   stable(offline, 200, 0);
   assert(offline.tick(1000, false) == 20);

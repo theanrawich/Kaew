@@ -16,7 +16,7 @@
 .hydration-daily-summary{margin:0;font-size:1.125rem;font-weight:700}
 .hydration-daily progress{display:block;width:100%;height:12px;margin-top:10px;accent-color:#529453}
 .hydration-daily-form{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-top:16px}
-.hydration-daily-form .body-data-field{width:180px;max-width:100%}
+.hydration-daily-form .body-data-field{width:160px;max-width:100%}
 .hydration-daily-form button{min-height:48px}
 .hydration-daily-save-status{margin:8px 0 0;font-size:.875rem}
 .hydration-daily-save-status:empty{display:none}
