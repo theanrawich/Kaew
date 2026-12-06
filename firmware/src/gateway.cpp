@@ -124,6 +124,9 @@ HydrationCycle hydration(hydrationSettings);
 bool voiceRefillActive = false;
 // Written by loop(), read by the display task.
 std::atomic<bool> tankEmptyAlert{false};
+#if __has_include("gateway_wifi.h")
+void queueAlert(AlertKind kind);
+#endif
 #if USE_RELAY && HYDRATION_MAX_WATER_ML > 0
 static_assert(MOTOR_RELAY_ACTIVE_LEVEL == 0 || MOTOR_RELAY_ACTIVE_LEVEL == 1,
               "Set the measured relay polarity before enabling the pump");
@@ -142,6 +145,24 @@ void updatePumpOutput() {
     gatewayLog("Hydration", tankEmpty ? "tank empty: pump locked until the tank is refilled"
                                       : "tank refilled: pump unlocked");
   }
+#if __has_include("gateway_wifi.h")
+  // Telegram only for a real dry reading (not a missing node), once until the sensor reads wet,
+  // and at most every 10 minutes so a level sensor flickering at the threshold cannot spam.
+  constexpr uint32_t tankAlertGapMs = 10UL * 60 * 1000;
+  static bool tankDryAlerted = false;
+  static bool tankAlertSent = false;
+  static uint32_t tankAlertAt = 0;
+  const uint32_t now = millis();
+  if (!tankDryAlerted && hydration.tankReportsDry(now) &&
+      (!tankAlertSent || now - tankAlertAt >= tankAlertGapMs)) {
+    tankDryAlerted = true;
+    tankAlertSent = true;
+    tankAlertAt = now;
+    queueAlert(AlertKind::TankEmpty);
+  } else if (tankDryAlerted && hydration.tankReportsWet(now)) {
+    tankDryAlerted = false;
+  }
+#endif
 
   const auto report = hydration.takeRefillReport();
   const char* message = nullptr;
@@ -161,6 +182,9 @@ void updatePumpOutput() {
   gatewayLog("Hydration", "%s; pulse=%u weight=%.2f g delta=%.2f g target=%u mL age=%lu ms",
              message, report.pulse, report.weightG, report.weightG - report.startWeightG,
              static_cast<unsigned>(report.targetMl), static_cast<unsigned long>(report.sampleAgeMs));
+#if __has_include("gateway_wifi.h")
+  if (report.kind == HydrationRefillKind::LowFlow) queueAlert(AlertKind::LowFlow);
+#endif
 }
 
 #if __has_include("gateway_wifi.h")
@@ -498,22 +522,23 @@ void readTemperature() {
 struct ReminderEvent {
   uint64_t sequence;
   uint32_t raisedAt;
+  AlertKind kind;
 };
 
 QueueHandle_t reminderEvents = nullptr;
 
-void queueDrinkReminder() {
+void queueAlert(AlertKind kind) {
   if (!reminderEvents) return;
   uint64_t sequence;
   esp_fill_random(&sequence, sizeof(sequence));
-  const ReminderEvent event{sequence | 1, millis()};
+  const ReminderEvent event{sequence | 1, millis(), kind};
   if (xQueueSend(reminderEvents, &event, 0) != pdPASS) {
-    gatewayLog("Telegram", "reminder queue full");
+    gatewayLog("Telegram", "%s alert dropped: queue full", alertName(kind));
   }
 }
 
 // Keep an event through brief outages, then discard it once it is too old to be useful.
-void uploadDrinkReminder() {
+void uploadAlert() {
   constexpr uint32_t reminderLifetimeMs = 120000;
   static bool retryPending = false;
   static uint32_t lastAttempt = 0;
@@ -525,20 +550,20 @@ void uploadDrinkReminder() {
   if (now - event.raisedAt >= reminderLifetimeMs) {
     xQueueReceive(reminderEvents, &event, 0);
     retryPending = false;
-    gatewayLog("Telegram", "reminder expired before delivery");
+    gatewayLog("Telegram", "%s alert expired before delivery", alertName(event.kind));
     return;
   }
   if (!cloudUploadReady() || (retryPending && now - lastAttempt < uploadRetryMs)) return;
 
-  const int status = publishDrinkReminder(event.sequence);
+  const int status = publishAlert(event.sequence, event.kind);
   if (status == 204) {
     xQueueReceive(reminderEvents, &event, 0);
     retryPending = false;
-    gatewayLog("Telegram", "reminder delivered");
+    gatewayLog("Telegram", "%s alert delivered", alertName(event.kind));
   } else {
     lastAttempt = millis();
     retryPending = true;
-    gatewayLog("Telegram", "reminder not delivered (HTTP %d); retrying", status);
+    gatewayLog("Telegram", "%s alert not delivered (HTTP %d); retrying", alertName(event.kind), status);
   }
 }
 #endif
@@ -557,7 +582,7 @@ void updateReminder() {
     case ReminderState::Alarm:
       gatewayLog("Reminder", "time's up: alarm on");
 #if __has_include("gateway_wifi.h")
-      queueDrinkReminder();
+      queueAlert(AlertKind::Drink);
 #endif
       break;
   }
@@ -568,7 +593,7 @@ void uploadReadings(void*) {
   constexpr uint32_t sensorBatchIntervalMs = 1000;
   SensorReading batch[sensorBatchLimit];
   for (;;) {
-    uploadDrinkReminder();
+    uploadAlert();
     if (!queueMutex || !sensorUploadReady()) {
       delay(100);
       continue;

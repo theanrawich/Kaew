@@ -77,3 +77,14 @@ test('allows a retry when Telegram explicitly rejects the notification', async (
   assert.equal(await submit(), 204);
   assert.equal(calls.length, 2);
 });
+
+test('sends the tank-empty and low-flow texts the gateway names and rejects unknown kinds', async () => {
+  const { submit, calls } = setup();
+  assert.equal(await submit(JSON.stringify({ eventId: 'aabbccddeeff-3', kind: 'tank-empty' })), 204);
+  assert.equal(await submit(JSON.stringify({ eventId: 'aabbccddeeff-4', kind: 'low-flow' })), 204);
+  assert.equal(await submit(JSON.stringify({ eventId: 'aabbccddeeff-5', kind: 'toString' })), 400);
+  assert.equal(await submit(JSON.stringify({ eventId: 'aabbccddeeff-6', kind: 7 })), 400);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].body.text, /แท้งก์หมด/);
+  assert.match(calls[1].body.text, /ปั๊ม/);
+});
