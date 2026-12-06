@@ -228,6 +228,46 @@ int main() {
   assert(interrupted.takeRefillReport().kind == HydrationRefillKind::CupRemoved);
   assert(!interrupted.requestFullRefill(3600));
 
+  // A dry tank blocks the automatic refill but still sets the reminder.
+  HydrationCycle dryTank(settings);
+  dryTank.onTankLevel(false, 0);
+  assert(dryTank.tankEmpty(0));
+  stable(dryTank, 200, 0);
+  assert(dryTank.resolve(dryTank.event().id, 25, 150, 1000) == 25);
+  assert(!dryTank.refilling());
+  assert(dryTank.takeRefillReport().kind == HydrationRefillKind::TankEmpty);
+  assert(!dryTank.requestFullRefill(1000));
+  assert(!dryTank.refilling());
+  dryTank.onTankLevel(true, 1100);
+  assert(!dryTank.tankEmpty(1100));
+  assert(dryTank.requestFullRefill(1100) && dryTank.pumpOn());
+
+  // The tank running dry mid-pulse stops the pump immediately.
+  HydrationCycle runsDry(settings);
+  runsDry.onTankLevel(true, 0);
+  stable(runsDry, 200, 0);
+  runsDry.onTankLevel(true, 900);
+  assert(runsDry.resolve(runsDry.event().id, 25, 150, 1000) == 25 && runsDry.pumpOn());
+  runsDry.takeRefillReport();
+  runsDry.onTankLevel(false, 1200);
+  assert(!runsDry.pumpOn() && !runsDry.refilling());
+  assert(runsDry.takeRefillReport().kind == HydrationRefillKind::TankEmpty);
+
+  // Losing tank reports during a refill counts as dry.
+  HydrationCycle staleTank(settings);
+  staleTank.onTankLevel(true, 0);
+  stable(staleTank, 200, 0);
+  staleTank.onTankLevel(true, 1000);
+  assert(staleTank.resolve(staleTank.event().id, 25, 150, 1000) == 25 && staleTank.pumpOn());
+  staleTank.onWeight(250, 2000);
+  staleTank.onWeight(260, 3000);
+  staleTank.tick(3500, true);
+  assert(staleTank.pumpOn());  // Still fresh at 2.5 s.
+  staleTank.onWeight(270, 4000);
+  staleTank.tick(4100, true);
+  assert(!staleTank.refilling());
+  assert(staleTank.takeRefillReport().kind == HydrationRefillKind::TankEmpty);
+
   DrinkReminder reminder(1200000, 200, 30);
   reminder.onWeight(310, 10);
   reminder.onWeight(310, 20);

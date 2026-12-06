@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <atomic>
 #include <DallasTemperature.h>
 #include <OneWire.h>
 #include <ctime>
@@ -121,6 +122,8 @@ constexpr HydrationSettings hydrationSettings{
 };
 HydrationCycle hydration(hydrationSettings);
 bool voiceRefillActive = false;
+// Written by loop(), read by the display task.
+std::atomic<bool> tankEmptyAlert{false};
 #if USE_RELAY && HYDRATION_MAX_WATER_ML > 0
 static_assert(MOTOR_RELAY_ACTIVE_LEVEL == 0 || MOTOR_RELAY_ACTIVE_LEVEL == 1,
               "Set the measured relay polarity before enabling the pump");
@@ -131,6 +134,12 @@ static_assert(HYDRATION_MAX_WATER_ML > 0 && HYDRATION_MAX_PUMP_MS > 0,
 void updatePumpOutput() {
   voiceRefillActive = voiceRefillActive && hydration.refilling();
   setHydrationRelay(hydration.pumpOn(), voiceRefillActive);
+
+  const bool tankEmpty = hydration.tankEmpty(millis());
+  if (tankEmptyAlert.exchange(tankEmpty) != tankEmpty) {
+    gatewayLog("Hydration", tankEmpty ? "tank empty: pump locked until the tank is refilled"
+                                      : "tank refilled: pump unlocked");
+  }
 
   const auto report = hydration.takeRefillReport();
   const char* message = nullptr;
@@ -144,6 +153,7 @@ void updatePumpOutput() {
     case HydrationRefillKind::ScaleUnstable: message = "scale did not settle"; break;
     case HydrationRefillKind::NoWeightGain: message = "weight gain too small"; break;
     case HydrationRefillKind::PulseLimit: message = "pulse limit reached"; break;
+    case HydrationRefillKind::TankEmpty: message = "tank empty; refill stopped"; break;
   }
   gatewayLog("Hydration", "%s; pulse=%u weight=%.2f g delta=%.2f g target=%u mL age=%lu ms",
              message, report.pulse, report.weightG, report.weightG - report.startWeightG,
@@ -291,6 +301,8 @@ void updateDisplay() {
   key |= showCountdown ? remainingSec : (synced ? static_cast<uint64_t>(now) : 0);
   if (state == ReminderState::Alarm) key |= static_cast<uint64_t>((nowMs / 500) & 1) << 55;  // blink
   key |= static_cast<uint64_t>(wifiConnected) << 54;
+  const bool tankEmpty = tankEmptyAlert.load();
+  key |= static_cast<uint64_t>(tankEmpty) << 53;
   if (key == lastDisplayKey) return;
   lastDisplayKey = key;
 
@@ -298,10 +310,14 @@ void updateDisplay() {
   display.setTextColor(SSD1306_WHITE);
   display.setTextSize(1);
   display.setCursor(0, 0);
-  switch (state) {
-    case ReminderState::Idle: display.println(F("PLACE CUP ON SCALE")); break;
-    case ReminderState::Counting: display.println(showCountdown ? F("COUNTDOWN") : F("KAEW GATEWAY")); break;
-    case ReminderState::Alarm: display.println(F("TIME'S UP!")); break;
+  if (tankEmpty) {
+    display.println(F("REFILL WATER TANK"));
+  } else {
+    switch (state) {
+      case ReminderState::Idle: display.println(F("PLACE CUP ON SCALE")); break;
+      case ReminderState::Counting: display.println(showCountdown ? F("COUNTDOWN") : F("KAEW GATEWAY")); break;
+      case ReminderState::Alarm: display.println(F("TIME'S UP!")); break;
+    }
   }
   drawWifiStatus(wifiConnected);
   display.drawLine(0, 12, displayWidth - 1, 12, SSD1306_WHITE);
@@ -434,6 +450,10 @@ void readNodeUart() {
         continue;
       }
       if (sensor == SensorKind::Weight) processCupWeight(value, millis());
+      if (sensor == SensorKind::WaterLevel) {
+        hydration.onTankLevel(value >= 0.5f, millis());
+        updatePumpOutput();
+      }
       enqueue(sensor, value, nodeId);
       switch (sensor) {
         case SensorKind::Temperature: gatewayLogSensor(nodeId, ColTemperature, value); break;

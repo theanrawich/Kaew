@@ -26,7 +26,7 @@ struct HydrationEvent {
 
 enum class HydrationRefillKind : uint8_t {
   None, PulseStarted, PulseEnded, TargetReached, CupRemoved, ScaleStale,
-  ScaleUnstable, NoWeightGain, PulseLimit,
+  ScaleUnstable, NoWeightGain, PulseLimit, TankEmpty,
 };
 
 struct HydrationRefillReport {
@@ -42,6 +42,8 @@ struct HydrationRefillReport {
 class HydrationCycle {
 public:
   static constexpr uint32_t responseWindowMs = 15000;
+  // The node reports the tank level about every 500 ms; older data counts as dry.
+  static constexpr uint32_t maxTankLevelAgeMs = 3000;
   // Matches the reminder range the website may set; the cloud keeps the AI inside the user's choice.
   static constexpr unsigned minReminderMinutes = 5;
   static constexpr unsigned maxReminderMinutes = 180;
@@ -134,6 +136,20 @@ public:
     return true;
   }
 
+  // Tank level from the reservoir's water-level sensor. Until the first report the
+  // tank is unknown and only the weight checks guard the pump (sensor switched off).
+  void onTankLevel(bool wet, uint32_t now) {
+    haveTankLevel = true;
+    tankWet = wet;
+    tankLevelAt = now;
+    if (!wet && refilling()) stopForEmptyTank(now);
+  }
+
+  // True when the last tank report says dry, or it is too old to trust.
+  bool tankEmpty(uint32_t now) const {
+    return haveTankLevel && (!tankWet || now - tankLevelAt > maxTankLevelAgeMs);
+  }
+
   // fallback is the offline reminder the cloud derived from the user's range; 0 keeps the current one.
   uint8_t resolve(uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now, unsigned fallback = 0) {
     expireSample(now);
@@ -145,6 +161,7 @@ public:
 
   uint8_t tick(uint32_t now, bool canUseProvider) {
     expireSample(now);
+    if (refilling() && tankEmpty(now)) stopForEmptyTank(now);
     updateRefill(now);
     if (!pending()) return 0;
     if (!canUseProvider || now - activeEvent.startedAt >= responseWindowMs) {
@@ -169,6 +186,10 @@ public:
     if (!haveSample || weightG < settings.cupWeightG - settings.presenceToleranceG ||
         waterMl() >= settings.maxWaterMl || (!refilling() && stableSamples < 3)) return false;
     // Keep any pending reminder decision, but use the configured full level for water.
+    if (tankEmpty(now)) {
+      recordRefill(HydrationRefillKind::TankEmpty, now);
+      return false;
+    }
     canFillEvent = false;
     pumpTargetMl = settings.maxWaterMl;
     if (!refilling()) {
@@ -203,7 +224,20 @@ private:
     return settings.maxPumpMs;
   }
 
+  void stopForEmptyTank(uint32_t now) {
+    recordRefill(HydrationRefillKind::TankEmpty, now);
+    if (!refilling()) return;  // Blocked before the pump ran: the cup did not change.
+    refillPhase = RefillPhase::Idle;
+    stableSamples = 0;  // Water may still be settling; wait for a fresh stable baseline.
+    baselineReady = false;
+  }
+
+  // Every pulse starts here, so a dry tank never runs the pump.
   void startPulse(uint32_t now) {
+    if (tankEmpty(now)) {
+      stopForEmptyTank(now);
+      return;
+    }
     refillPhase = RefillPhase::Pumping;
     phaseStartedAt = now;
     pulseDurationMs = durationForPulse(weightG);
@@ -280,4 +314,7 @@ private:
   bool baselineReady = false;
   RefillPhase refillPhase = RefillPhase::Idle;
   bool canFillEvent = false;
+  bool haveTankLevel = false;
+  bool tankWet = false;
+  uint32_t tankLevelAt = 0;
 };
