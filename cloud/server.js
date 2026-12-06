@@ -5,6 +5,7 @@ import { createSensorApi } from './sensor-api.js';
 import { createReminderApi } from './reminder-api.js';
 import { createHydrationApi } from './hydration-api.js';
 import { createHydrationDaily } from './hydration-daily.js';
+import { createAutoRefill } from './auto-refill.js';
 import { handleLogin, handleLogout, redirectToLogin, sameOrigin, webSession } from './web-auth.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
@@ -202,7 +203,9 @@ const hydrationDaily = createHydrationDaily({
   send,
   readBody,
 });
+const autoRefill = createAutoRefill({ send, readBody });
 const receiveHydrationEvent = createHydrationApi({
+  autoRefillEnabled: autoRefill.enabled,
   token: process.env.TYPHOON_API_KEY?.trim(),
   profileUserId,
   supabaseUrl: process.env.SUPABASE_URL,
@@ -348,6 +351,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/hydration/history' && req.method === 'GET') {
       return send(res, 200, hydrationHistory);
+    }
+    if (url.pathname === '/api/hydration/auto-refill' && (req.method === 'GET' || isPost)) {
+      return autoRefill.handle(req, res);
     }
     if (url.pathname === '/api/hydration/daily' && (req.method === 'GET' || isPost)) {
       return hydrationDaily.handle(req, res, session);
