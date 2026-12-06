@@ -49,7 +49,7 @@ test('sends one Thai Telegram notification for concurrent and repeated deliverie
   assert.equal(calls[0].url, 'https://api.telegram.org/bot123:fake-token/sendMessage');
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].body.chat_id, '-100123');
-  assert.match(calls[0].body.text, /ดื่มน้ำ/);
+  assert.equal(calls[0].body.text, 'Kaew ⏰ ถึงเวลาดื่มน้ำแล้ว');
 
   assert.equal(await submit(JSON.stringify({ eventId: 'aabbccddeeff-2' })), 204);
   assert.equal(calls.length, 2);
@@ -101,7 +101,8 @@ test('announces each new alert once, even when the gateway retries', async () =>
   assert.equal(await submit(body), 204);
   assert.equal(await submit(body), 204);
   assert.deepEqual(kinds, ['tank-empty']);
-  assert.equal(await submit(JSON.stringify({ eventId: 'aabbccddeeff-8' })), 204);
+  const drink = JSON.stringify({ eventId: 'aabbccddeeff-8', kind: 'drink' });
+  assert.deepEqual(await Promise.all([submit(drink), submit(drink)]), [204, 204]);
   assert.deepEqual(kinds, ['tank-empty', 'drink']);
 });
 

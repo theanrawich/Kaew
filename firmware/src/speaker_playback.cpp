@@ -12,7 +12,6 @@
 #include <ctime>
 #include <memory>
 
-#include "alarm_tone.h"
 #include "gateway_log.h"
 #include "cloud_dns.h"
 #include "gateway_wifi.h"
@@ -163,50 +162,16 @@ bool pollSpeaker(String& pendingAck, bool startup = false) {
   return false;
 }
 
-std::atomic<bool> alarmOn{false};
-std::atomic<bool> tankCuePending{false};
-
-// One DMA block (~16 ms) per call, so a stop request takes effect within a few blocks.
-void playAlarmBlock(uint32_t& frameIndex) {
-  uint16_t stereo[dmaFrames * 2];
-  fillAlarmFrames(stereo, dmaFrames, frameIndex);
-  size_t written = 0;
-  i2s_write(speakerPort, stereo, sizeof(stereo), &written, pdMS_TO_TICKS(500));
-}
-
-// Blocks for the length of the cue (about 10 s); a drink alarm cuts it short.
-void playTankCue() {
-  uint16_t stereo[dmaFrames * 2];
-  uint32_t frameIndex = 0;
-  while (!alarmOn.load()) {
-    const bool more = fillTankCueFrames(stereo, dmaFrames, frameIndex);
-    size_t written = 0;
-    i2s_write(speakerPort, stereo, sizeof(stereo), &written, pdMS_TO_TICKS(500));
-    if (!more) break;
-  }
-}
-
 void runSpeaker(void*) {
   String pendingAck;
   uint32_t nextPollAt = 0;
   uint32_t nextStartupAttemptAt = 0;
-  uint32_t alarmFrame = 0;
   const uint32_t startedAt = millis();
   bool startupPlayed = false;
   for (;;) {
     if (startupPending.load() && millis() - startedAt >= startupWindowMs) {
       startupPending.store(false);
       gatewayLog("Speaker", "Wi-Fi announcement deferred until the cloud is reachable");
-    }
-    if (alarmOn.load()) {
-      playAlarmBlock(alarmFrame);
-      continue;
-    }
-    alarmFrame = 0;
-    if (tankCuePending.exchange(false)) {
-      gatewayLog("Speaker", "tank empty: playing cue");
-      playTankCue();
-      continue;
     }
     if (static_cast<int32_t>(millis() - nextPollAt) < 0 || WiFi.status() != WL_CONNECTED ||
         std::time(nullptr) < 1700000000) {
@@ -233,8 +198,6 @@ void runSpeaker(void*) {
 
 }  // namespace
 
-void setSpeakerAlarm(bool on) { alarmOn.store(on); }
-void playSpeakerTankEmpty() { tankCuePending.store(true); }
 bool speakerStartupPending() { return startupPending.load(); }
 
 bool startSpeakerPlayback() {
@@ -252,8 +215,6 @@ bool startSpeakerPlayback() {
 
 #include "speaker_playback.h"
 
-void setSpeakerAlarm(bool) {}
-void playSpeakerTankEmpty() {}
 bool speakerStartupPending() { return false; }
 
 #endif

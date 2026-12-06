@@ -2,7 +2,7 @@ const retentionMs = 5 * 60_000;
 const maxEvents = 256;
 // The gateway names the alert; old firmware sends no kind and means the drink reminder.
 const alertTexts = {
-  drink: 'Kaew ⏰ ถึงเวลาดื่มน้ำแล้ว ยกแก้วขึ้นเพื่อหยุดเสียงเตือน',
+  drink: 'Kaew ⏰ ถึงเวลาดื่มน้ำแล้ว',
   'tank-empty': 'Kaew 🚱 น้ำในแท้งก์หมดแล้ว ปั๊มถูกล็อกไว้จนกว่าจะเติมน้ำ',
   'low-flow': 'Kaew ⚠️ ปั๊มทำงานแต่น้ำในแก้วแทบไม่เพิ่ม หยุดเติมแล้ว ตรวจน้ำในแท้งก์และสายยาง',
 };
