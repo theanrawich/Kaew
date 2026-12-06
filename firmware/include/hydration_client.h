@@ -49,11 +49,11 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
 
   WiFiClientSecure client;
   client.setCACert(renderCa);
-  // Connect (2.5 s) + handshake (6 s) still leaves room in the 15 s response window.
   client.setHandshakeTimeout(6);
   HTTPClient http;
   http.setConnectTimeout(2500);
-  http.setTimeout(13500);
+  // The hydration cycle enforces the end-to-end deadline independently of this read timeout.
+  http.setTimeout(HydrationCycle::responseWindowMs - 1500);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if (!ensureCloudDns() ||
       !http.begin(client, "https://kaew-cloud.onrender.com/api/hydration/decision")) return false;
