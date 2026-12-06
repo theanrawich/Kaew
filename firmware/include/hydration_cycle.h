@@ -6,7 +6,6 @@
 struct HydrationSettings {
   float cupWeightG;
   uint16_t maxWaterMl;
-  uint16_t fallbackTargetMl;
   float presenceToleranceG;
   float stableChangeG;
   float minimumDrinkG;
@@ -31,12 +30,11 @@ public:
 
   bool enabled() const {
     return settings.maxWaterMl > 0 && settings.maxWaterMl <= 5000 &&
-           settings.fallbackTargetMl > 0 && settings.fallbackTargetMl <= settings.maxWaterMl &&
            settings.cupWeightG > settings.presenceToleranceG && settings.maxPumpMs > 0 &&
            settings.minimumDrinkG > settings.stableChangeG;
   }
 
-  bool onWeight(float grams, uint32_t now) {
+  bool onWeight(float grams, uint32_t now, bool requestDecision = true) {
     if (!enabled() || !std::isfinite(grams)) return false;
     expireSample(now);
     haveSample = true;
@@ -82,7 +80,7 @@ public:
     lifted = false;
     baselineReady = true;
     baselineG = grams;
-    if (!firstPlacement && !drank) return false;
+    if (!requestDecision || (!firstPlacement && !drank)) return false;
     handledFirstPlacement = true;
 
     if (++sequence == 0) ++sequence;
@@ -114,7 +112,7 @@ public:
     updateRefill(now);
     if (!pending()) return 0;
     if (!canUseProvider || now - activeEvent.startedAt >= responseWindowMs) {
-      return apply(20, settings.fallbackTargetMl, now);
+      return apply(20, 0, now);
     }
     return 0;
   }

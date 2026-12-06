@@ -5,7 +5,27 @@ function integerBetween(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
 }
 
-export function createHydrationApi({ token, authorizeDevice, readBody, send, request = fetch, recordDecision }) {
+export function createHydrationApi({
+  token, profileUserId, supabaseUrl, supabaseKey, authorizeDevice, readBody, send,
+  request = fetch, recordDecision,
+}) {
+  async function loadProfile() {
+    if (!supabaseKey || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(profileUserId ?? '')) return null;
+    const url = new URL('/rest/v1/kaew_body_measurements', supabaseUrl);
+    const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !loopback) return null;
+    url.searchParams.set('user_id', 'eq.' + profileUserId);
+    url.searchParams.set('select', 'weight,height');
+    const headers = { apikey: supabaseKey };
+    if (supabaseKey.startsWith('eyJ')) headers.Authorization = 'Bearer ' + supabaseKey;
+    const response = await request(url, { headers, redirect: 'error', signal: AbortSignal.timeout(2500) });
+    if (!response.ok) return null;
+    const [profile] = await response.json();
+    if (!profile || ![profile.weight, profile.height].every(value =>
+      typeof value === 'number' && value >= 0.1 && value <= 999.9)) return null;
+    return { body_weight_kg: profile.weight, body_height_cm: profile.height };
+  }
+
   return async function hydrationDecision(req, res) {
     if (!authorizeDevice(req, res)) return;
     if (!token) {
@@ -52,18 +72,27 @@ export function createHydrationApi({ token, authorizeDevice, readBody, send, req
       return send(res, status, { error });
     };
 
+    let profile;
+    if (profileUserId || event.require_profile === true) {
+      profile = await loadProfile().catch(() => null);
+      if (!profile) return fail(503, 'Gateway profile is unavailable');
+    }
+    const profileInstructions = profile
+      ? ' Use the body weight and height as context for an ordinary serving and reminder within the device limits. Do not infer medical needs or prescribe daily fluid intake.'
+      : '';
+
     try {
       const response = await request(endpoint, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(profile ? 10000 : 12000),
         body: JSON.stringify({
           model,
           temperature: 0.1,
           max_tokens: 80,
           messages: [
-            { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. When first_placement is true, choose a modest initial serving using the water already in the cup; estimated_drunk_ml is zero because no drink has been measured yet. Otherwise use a modest serving similar to the most recent drink when the context gives no reason for a larger one. If the cup already holds enough for another drink, keep the target close to the current amount. Treat max_water_ml as a headroom limit. If the current amount is already above it, use max_water_ml as the target so the device adds zero water. Use available time and daily progress to adjust the reminder. Output JSON only.' },
-            { role: 'user', content: JSON.stringify(input) },
+            { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. When first_placement is true, choose a modest initial serving using the water already in the cup; estimated_drunk_ml is zero because no drink has been measured yet. Otherwise use a modest serving similar to the most recent drink when the context gives no reason for a larger one. If the cup already holds enough for another drink, keep the target close to the current amount. Treat max_water_ml as a headroom limit. If the current amount is already above it, use max_water_ml as the target so the device adds zero water. Use available time and daily progress to adjust the reminder. Output JSON only.' + profileInstructions },
+            { role: 'user', content: JSON.stringify({ ...input, ...profile }) },
           ],
         }),
       });
@@ -78,7 +107,7 @@ export function createHydrationApi({ token, authorizeDevice, readBody, send, req
       }
       const decision = { remind_in_minutes: value.remind_in_minutes, target_water_ml: value.target_water_ml };
       record(200, decision);
-      return send(res, 200, { eventId, ...decision });
+      return send(res, 200, { eventId, ...decision, ...(profile && { profile_used: true }) });
     } catch (error) {
       const status = error?.name === 'TimeoutError' ? 504 : 502;
       const reason = error instanceof SyntaxError ? 'Invalid Typhoon decision'

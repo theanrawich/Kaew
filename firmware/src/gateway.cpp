@@ -50,9 +50,6 @@
 #ifndef HYDRATION_MAX_WATER_ML
 #define HYDRATION_MAX_WATER_ML 0
 #endif
-#ifndef FALLBACK_TARGET_WATER_ML
-#define FALLBACK_TARGET_WATER_ML 0
-#endif
 #ifndef HYDRATION_MAX_PUMP_MS
 #define HYDRATION_MAX_PUMP_MS 0
 #endif
@@ -109,7 +106,7 @@ SemaphoreHandle_t queueMutex = nullptr;
 SensorUartReader nodeInput;
 DrinkReminder reminder(COUNTDOWN_SEC * 1000UL, CUP_WEIGHT_G, CUP_TOLERANCE_G);
 constexpr HydrationSettings hydrationSettings{
-    CUP_WEIGHT_G, HYDRATION_MAX_WATER_ML, FALLBACK_TARGET_WATER_ML, CUP_TOLERANCE_G,
+    CUP_WEIGHT_G, HYDRATION_MAX_WATER_ML, CUP_TOLERANCE_G,
     HYDRATION_STABLE_CHANGE_G, HYDRATION_MIN_DRINK_G, HYDRATION_MAX_SAMPLE_AGE_MS,
     HYDRATION_MAX_PUMP_MS,
 };
@@ -118,8 +115,7 @@ bool voiceRefillActive = false;
 #if USE_RELAY && HYDRATION_MAX_WATER_ML > 0
 static_assert(MOTOR_RELAY_ACTIVE_LEVEL == 0 || MOTOR_RELAY_ACTIVE_LEVEL == 1,
               "Set the measured relay polarity before enabling the pump");
-static_assert(HYDRATION_MAX_WATER_ML > 0 && FALLBACK_TARGET_WATER_ML > 0 &&
-              FALLBACK_TARGET_WATER_ML <= HYDRATION_MAX_WATER_ML && HYDRATION_MAX_PUMP_MS > 0,
+static_assert(HYDRATION_MAX_WATER_ML > 0 && HYDRATION_MAX_PUMP_MS > 0,
               "Calibrate the cup and pump before enabling the relay");
 #endif
 
@@ -161,15 +157,15 @@ void fetchHydrationDecisions(void*) {
 
 void processCupWeight(float grams, uint32_t now) {
   reminder.onWeight(grams, now);
-  const bool created = hydration.onWeight(grams, now);
-  updatePumpOutput();
 #if __has_include("gateway_wifi.h")
-  if (created && hydrationRequests && cloudUploadReady()) {
+  const bool canRequestDecision = hydrationRequests && cloudUploadReady() && !speakerStartupPending();
+  if (hydration.onWeight(grams, now, canRequestDecision)) {
     xQueueOverwrite(hydrationRequests, &hydration.event());
   }
 #else
-  (void)created;
+  hydration.onWeight(grams, now, false);
 #endif
+  updatePumpOutput();
 }
 
 void updateHydration() {
@@ -201,8 +197,7 @@ void updateHydration() {
   const uint8_t minutes = hydration.tick(now, online);
   if (minutes) {
     reminder.setCycleMinutes(minutes);
-    Serial.printf("Hydration | fallback: %u min, target %u mL\n",
-                  static_cast<unsigned>(minutes), static_cast<unsigned>(hydrationSettings.fallbackTargetMl));
+    Serial.printf("Hydration | fallback: %u min, automatic refill skipped\n", static_cast<unsigned>(minutes));
   }
   updatePumpOutput();
 }

@@ -107,3 +107,37 @@ test('records validated decision inputs and results without exposing upstream co
     { ...event, status: 504, error: 'Typhoon decision timed out' },
   ]);
 });
+
+test('sends only the configured profile measurements to Typhoon and keeps them out of history', async () => {
+  const profileUserId = '11111111-1111-4111-8111-111111111111';
+  const entries = [];
+  let calls = 0;
+  const api = fixture(async (url, options) => {
+    if (++calls === 1) {
+      const profileUrl = new URL(url);
+      assert.equal(profileUrl.pathname, '/rest/v1/kaew_body_measurements');
+      assert.equal(profileUrl.searchParams.get('user_id'), `eq.${profileUserId}`);
+      assert.equal(profileUrl.searchParams.get('select'), 'weight,height');
+      return Response.json([{ weight: 65, height: 172.1 }]);
+    }
+    const input = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
+    assert.equal(input.body_weight_kg, 65);
+    assert.equal(input.body_height_cm, 172.1);
+    assert.equal(input.user_id, undefined);
+    return completion('{"remind_in_minutes":25,"target_water_ml":150}');
+  }, {
+    profileUserId, supabaseUrl: 'https://test.supabase.co', supabaseKey: 'test-secret',
+    recordDecision: entry => entries.push(entry),
+  });
+  const result = await api({ ...event, user_id: 'other-user', body_weight_kg: 90 }, {});
+  assert.equal(result.status, 200);
+  assert.equal(result.body.profile_used, true);
+  assert.equal(calls, 2);
+  assert.equal(entries[0].body_weight_kg, undefined);
+  assert.equal(entries[0].body_height_cm, undefined);
+});
+
+test('skips AI when a required device profile is missing', async () => {
+  const api = fixture(() => assert.fail('provider should not be called'));
+  assert.equal((await api({ ...event, require_profile: true }, {})).status, 503);
+});

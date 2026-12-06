@@ -60,6 +60,20 @@ test('TTS rejects oversized WAVs and retains jobs until acknowledged', { timeout
     method: 'POST', headers, body: id,
   });
 
+  await t.test('serves Wi-Fi connection audio to the Gateway without enqueuing it', async () => {
+    const startup = endpoint + '/wifi-connected';
+    assert.equal((await fetch(startup)).status, 401);
+    const response = await fetch(startup, { headers: authorization });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'audio/wav');
+    const wav = Buffer.from(await response.arrayBuffer());
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(wav.readUInt32LE(24), 16000);
+    const retry = await fetch(startup, { headers: authorization });
+    assert.deepEqual(Buffer.from(await retry.arrayBuffer()), wav);
+    assert.equal((await next()).status, 204);
+  });
+
   await t.test('rejects a WAV that cannot fit in the gateway', async () => {
     const response = await enqueue('long clip');
     assert.equal(response.status, 422, await response.text());

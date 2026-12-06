@@ -44,6 +44,7 @@ const actuatorLongPollMs = 20000;
 const actuatorClientSequences = new Map();
 const actuatorClientSequenceTtlMs = 60 * 60 * 1000;
 let ttsPending = 0;
+let wifiConnectedAudio;
 const ttsWavHeaderBytes = 44;
 const maxTtsWavBytes = 4 * 1024 * 1024;
 const gatewayRoutes = new Set([
@@ -52,6 +53,7 @@ const gatewayRoutes = new Set([
   'POST /api/reminders/drink',
   'POST /api/stt/typhoon',
   'GET /api/tts/next',
+  'GET /api/tts/wifi-connected',
   'POST /api/tts/ack',
   'GET /api/actuator/next',
   'POST /api/actuator/ack',
@@ -193,6 +195,9 @@ const receiveReminder = createReminderApi({
 const hydrationHistory = [];
 const receiveHydrationEvent = createHydrationApi({
   token: process.env.TYPHOON_API_KEY?.trim(),
+  profileUserId: process.env.KAEW_GATEWAY_PROFILE_USER_ID?.trim(),
+  supabaseUrl: process.env.SUPABASE_URL,
+  supabaseKey: process.env.SUPABASE_SECRET_KEY,
   send,
   readBody,
   authorizeDevice,
@@ -262,10 +267,10 @@ async function requestVoiceIntent(text) {
   }
 }
 
-async function synthesizeEdgeWav(text, voice, volume) {
+async function synthesizeEdgeWav(text, voice, volume, lang = 'th-TH') {
   const edgeTts = new EdgeTTS({
     voice,
-    lang: 'th-TH',
+    lang,
     timeout: 30000,
   });
   const mp3Chunks = [];
@@ -384,6 +389,24 @@ const server = http.createServer(async (req, res) => {
       console.error('Edge TTS synthesis failed:', error.message);
       return send(res, 502, { error: 'Edge TTS สร้างเสียงไม่สำเร็จ ลองใหม่อีกครั้ง' });
     } finally { ttsPending -= 1; }
+  }
+  if (url.pathname === '/api/tts/wifi-connected' && req.method === 'GET') {
+    if (!authorizeDevice(req, res)) return;
+    wifiConnectedAudio ??= synthesizeEdgeWav('Wi-Fi connected', 'en-US-JennyNeural', 100, 'en-US')
+      .then(audio => {
+        if (!audio) throw new Error('Invalid Wi-Fi announcement audio');
+        return audio;
+      })
+      .catch(error => { wifiConnectedAudio = undefined; throw error; });
+    try {
+      const audio = await wifiConnectedAudio;
+      res.writeHead(200, {
+        'Content-Type': 'audio/wav', 'Content-Length': audio.length, 'Cache-Control': 'no-store',
+      });
+      return res.end(audio);
+    } catch {
+      return send(res, 502, { error: 'Wi-Fi announcement unavailable' });
+    }
   }
   if (url.pathname === '/api/tts/next' && req.method === 'GET') {
     if (!authorizeDevice(req, res)) return;

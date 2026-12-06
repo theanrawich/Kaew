@@ -16,6 +16,7 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   formatReadingId(event.id, eventId);
   JsonDocument body;
   body["eventId"] = eventId;
+  body["require_profile"] = true;
   body["estimated_drunk_ml"] = event.estimatedDrunkMl;
   if (event.estimatedDrunkMl == 0) body["first_placement"] = true;
   body["water_left_ml"] = event.waterLeftMl;
@@ -54,6 +55,7 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   if (deserializeJson(result, response)) return false;
   const char* returnedId = result["eventId"];
   if (!returnedId || std::strcmp(returnedId, eventId) != 0 ||
+      !result["profile_used"].is<bool>() || !result["profile_used"].as<bool>() ||
       !result["remind_in_minutes"].is<unsigned>() || !result["target_water_ml"].is<unsigned>()) {
     return false;
   }

@@ -26,6 +26,7 @@
 namespace {
 
 constexpr char nextEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/next";
+constexpr char wifiConnectedEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/wifi-connected";
 constexpr char ackEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/ack";
 constexpr char jobHeader[] = "X-TTS-Job-Id";
 constexpr char deviceToken[] = KAEW_DEVICE_TOKEN;
@@ -33,6 +34,8 @@ constexpr i2s_port_t speakerPort = I2S_NUM_1;  // The microphone uses I2S_NUM_0.
 constexpr size_t dmaFrames = 256;
 constexpr int maxWavBytes = 4 * 1024 * 1024;
 constexpr uint32_t downloadTimeoutMs = 45000;
+constexpr uint32_t startupWindowMs = 45000;
+std::atomic<bool> startupPending{false};
 
 bool beginSpeaker() {
   i2s_config_t config{};
@@ -93,7 +96,7 @@ bool playWav(const uint8_t* wav, size_t size) {
   return true;
 }
 
-bool pollSpeaker(String& pendingAck) {
+bool pollSpeaker(String& pendingAck, bool startup = false) {
   WiFiClientSecure client;
   client.setCACert(renderCa);
   client.setHandshakeTimeout(10);
@@ -103,7 +106,8 @@ bool pollSpeaker(String& pendingAck) {
   http.setTimeout(15000);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   const bool acknowledging = pendingAck.length() != 0;
-  if (!ensureCloudDns() || !http.begin(client, acknowledging ? ackEndpoint : nextEndpoint)) return false;
+  const char* endpoint = startup ? wifiConnectedEndpoint : (acknowledging ? ackEndpoint : nextEndpoint);
+  if (!ensureCloudDns() || !http.begin(client, endpoint)) return false;
   http.addHeader("Authorization", String("Bearer ") + deviceToken);
   if (acknowledging) {
     http.addHeader("Content-Type", "text/plain");
@@ -122,13 +126,13 @@ bool pollSpeaker(String& pendingAck) {
   const int status = http.GET();
   if (status != HTTP_CODE_OK) {
     http.end();
-    if (status == HTTP_CODE_NO_CONTENT) return true;
+    if (!startup && status == HTTP_CODE_NO_CONTENT) return true;
     Serial.printf("Speaker: TTS request failed (HTTP %d)\n", status);
     return false;
   }
 
   const String jobId = http.header(jobHeader);
-  if (jobId.length() != 36) {
+  if (!startup && jobId.length() != 36) {
     http.end();
     Serial.println("Speaker: missing or invalid TTS job ID");
     return false;
@@ -151,7 +155,7 @@ bool pollSpeaker(String& pendingAck) {
   Serial.printf("Speaker: received %d bytes of WAV\n", size);
   Serial.println("Speaker: starting playback");
   if (playWav(wav.get(), size)) {
-    pendingAck = jobId;
+    if (!startup) pendingAck = jobId;
     return true;
   }
   Serial.println("Speaker: I2S write failed");
@@ -171,8 +175,15 @@ void playAlarmBlock(uint32_t& frameIndex) {
 void runSpeaker(void*) {
   String pendingAck;
   uint32_t nextPollAt = 0;
+  uint32_t nextStartupAttemptAt = 0;
   uint32_t alarmFrame = 0;
+  const uint32_t startedAt = millis();
+  bool startupPlayed = false;
   for (;;) {
+    if (startupPending.load() && millis() - startedAt >= startupWindowMs) {
+      startupPending.store(false);
+      Serial.println("Speaker: Wi-Fi announcement deferred until the cloud is reachable");
+    }
     if (alarmOn.load()) {
       playAlarmBlock(alarmFrame);
       continue;
@@ -182,6 +193,16 @@ void runSpeaker(void*) {
         std::time(nullptr) < 1700000000) {
       delay(20);
       continue;
+    }
+    if (!startupPlayed && pendingAck.length() == 0 &&
+        static_cast<int32_t>(millis() - nextStartupAttemptAt) >= 0) {
+      startupPlayed = pollSpeaker(pendingAck, true);
+      if (startupPlayed) {
+        startupPending.store(false);
+        Serial.println("Speaker: played Wi-Fi connected");
+        continue;
+      }
+      nextStartupAttemptAt = millis() + 10000;
     }
     if (!pollSpeaker(pendingAck)) {
       nextPollAt = millis() + 10000;
@@ -194,12 +215,15 @@ void runSpeaker(void*) {
 }  // namespace
 
 void setSpeakerAlarm(bool on) { alarmOn.store(on); }
+bool speakerStartupPending() { return startupPending.load(); }
 
 bool startSpeakerPlayback() {
   if (!deviceToken[0] || !psramFound() || !beginSpeaker()) return false;
+  startupPending.store(true);
   if (xTaskCreate(runSpeaker, "kaew-speaker", 8192, nullptr, TaskPriority::speaker, nullptr) == pdPASS) {
     return true;
   }
+  startupPending.store(false);
   i2s_driver_uninstall(speakerPort);
   return false;
 }
@@ -209,5 +233,6 @@ bool startSpeakerPlayback() {
 #include "speaker_playback.h"
 
 void setSpeakerAlarm(bool) {}
+bool speakerStartupPending() { return false; }
 
 #endif

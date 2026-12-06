@@ -4,7 +4,7 @@
 #include <cassert>
 
 namespace {
-constexpr HydrationSettings settings{200, 250, 150, 30, 4, 8, 1200, 4000};
+constexpr HydrationSettings settings{200, 250, 30, 4, 8, 1200, 4000};
 
 void stable(HydrationCycle& cycle, float grams, uint32_t start) {
   for (uint32_t t = start; t <= start + 1000; t += 500) {
@@ -52,13 +52,13 @@ int main() {
   stable(cycle, 300, 10000);
   event = cycle.event();
   assert(cycle.tick(11000, false) == 20);
-  assert(cycle.pumpOn());
+  assert(!cycle.pumpOn());
   assert(cycle.resolve(event.id, 25, 220, 11001) == 0);
   cycle.onWeight(0, 11500);
   assert(!cycle.pumpOn());
   cycle.onWeight(0, 12000);
-  stable(cycle, 280, 12500);
-  assert(!cycle.pending());  // The interrupted refill is not counted as drinking.
+  stable(cycle, 300, 12500);
+  assert(!cycle.pending());
 
   lift(cycle, 14000);
   stable(cycle, 260, 15000);
@@ -70,7 +70,7 @@ int main() {
   cycle.onWeight(260, 31000);
   assert(cycle.resolve(event.id, 25, 150, 31000) == 0);
   assert(cycle.tick(31000, true) == 20);
-  assert(cycle.pumpOn());
+  assert(!cycle.pumpOn());
   assert(cycle.tick(32201, true) == 0);
   assert(!cycle.pumpOn());  // Scale data went stale.
 
@@ -100,9 +100,17 @@ int main() {
   HydrationCycle offline(settings);
   stable(offline, 200, 0);
   assert(offline.tick(1000, false) == 20);
-  assert(offline.pumpOn());
+  assert(!offline.pumpOn());
   offline.onWeight(0, 1500);
   assert(!offline.pumpOn());
+
+  HydrationCycle starting(settings);
+  for (uint32_t t = 0; t <= 1000; t += 500) {
+    assert(!starting.onWeight(200, t, false));
+  }
+  assert(!starting.pending());
+  assert(starting.onWeight(200, 1500));
+  assert(starting.event().estimatedDrunkMl == 0);
 
   HydrationCycle removed(settings);
   stable(removed, 200, 0);

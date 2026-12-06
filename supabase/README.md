@@ -16,6 +16,9 @@ Render accepts Gateway batches at the existing HTTPS endpoint, writes them to Su
 | `SUPABASE_SECRET_KEY` | Supabase secret API key |
 | `SUPABASE_PUBLISHABLE_KEY` | Supabase publishable API key for website sign-in |
 | `KAEW_DEVICE_TOKEN` | Newly generated, random shared Gateway token |
+| `KAEW_GATEWAY_PROFILE_USER_ID` | Supabase Auth user UUID for the one account paired with this Gateway |
+
+Apply the [Gateway profile read migration](migrations/20261206094308_gateway_profile_read.sql) before enabling personalized refills. Save weight and height in the paired account. On automatic refill requests, Render reads only those measurements for the configured account and sends them to Typhoon with the current cup readings. If the account measurements or AI decision are unavailable, updated firmware keeps the 20-minute reminder and skips the automatic refill.
 
 Copy [the firmware example](../firmware/include/gateway_wifi.example.h) to `firmware/include/gateway_wifi.h` and set the Wi-Fi details and the same `KAEW_DEVICE_TOKEN` as on Render. Store the Supabase secret only on Render. Never reuse a device token from Git history.
 
