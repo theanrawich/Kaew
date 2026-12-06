@@ -29,6 +29,7 @@ bool hydrationRelayRequested = false;
 bool voiceRefillReserved = false;
 bool relaySafetyReady = false;
 bool relayWatchdogTripped = false;
+bool maintenanceLocked = false;
 uint32_t relayStartedAtMs = 0;
 int64_t manualLeaseExpiresAtMs = 0;
 uint32_t manualLeaseStartedAtMs = 0;
@@ -50,7 +51,7 @@ constexpr uint8_t relayOnLevel = MOTOR_RELAY_ACTIVE_HIGH ? HIGH : LOW;
 constexpr uint8_t relayOffLevel = MOTOR_RELAY_ACTIVE_HIGH ? LOW : HIGH;
 
 void updateRelayOutputLocked() {
-  const bool shouldBeOn = !relayWatchdogTripped &&
+  const bool shouldBeOn = !maintenanceLocked && !relayWatchdogTripped &&
                           ((manualRelayRequested && manualPourPermittedLocked()) || hydrationRelayRequested);
   if (shouldBeOn && !relayOn) relayStartedAtMs = millis();
   relayOn = shouldBeOn;
@@ -71,7 +72,7 @@ void applyManualLease(int64_t expiresAtMs) {
     manualLeaseExpiresAtMs = 0;
     if (!hydrationRelayRequested) relayWatchdogTripped = false;
     updateRelayOutputLocked();
-  } else if (!voiceRefillReserved && expiresAtMs > manualLeaseExpiresAtMs &&
+  } else if (!maintenanceLocked && !voiceRefillReserved && expiresAtMs > manualLeaseExpiresAtMs &&
              remainingMs > 0 && remainingMs <= maxManualLeaseMs) {
     if (!manualPourPermittedLocked()) {
       manualRelayRequested = false;
@@ -295,12 +296,22 @@ void beginActuatorControl() {
 #endif
 }
 
+void lockActuatorForMaintenance() {
+  portENTER_CRITICAL(&relayMux);
+  maintenanceLocked = true;
+  manualRelayRequested = false;
+  hydrationRelayRequested = false;
+  voiceRefillReserved = false;
+  updateRelayOutputLocked();
+  portEXIT_CRITICAL(&relayMux);
+}
+
 bool automaticRefillEnabled() { return cloudAutoRefill; }
 
 bool reserveRelayForVoiceRefill() {
 #if USE_RELAY
   portENTER_CRITICAL(&relayMux);
-  const bool available = relaySafetyReady && !manualRelayRequested && !relayWatchdogTripped;
+  const bool available = relaySafetyReady && !maintenanceLocked && !manualRelayRequested && !relayWatchdogTripped;
   if (available) voiceRefillReserved = true;
   portEXIT_CRITICAL(&relayMux);
   return available;
