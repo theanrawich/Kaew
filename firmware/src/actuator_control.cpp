@@ -125,6 +125,8 @@ constexpr uint32_t commandRetryDelayMs = 500;
 constexpr uint32_t commandMinGapMs = 50;
 constexpr uint32_t commandConnectTimeoutMs = 3000;
 constexpr uint32_t commandRequestTimeoutMs = 25000;
+// Long enough for a handshake that competes with the other HTTPS tasks.
+constexpr uint16_t commandHandshakeTimeoutSec = 10;
 
 bool cloudTimeReady() {
   return WiFi.status() == WL_CONNECTED && std::time(nullptr) >= 1700000000;
@@ -135,6 +137,7 @@ bool cloudTimeReady() {
 WiFiClientSecure leaseClient;
 HTTPClient leaseRequest;
 String knownLeaseState = "idle";
+int lastLeaseStatus = 0;  // HTTP status of the last poll; -1 means the connection failed.
 
 void dropLeaseConnection() {
   leaseRequest.end();
@@ -142,12 +145,14 @@ void dropLeaseConnection() {
 }
 
 bool pollManualLease() {
+  lastLeaseStatus = 0;  // 0 = failed before any request (DNS or request setup).
   if (!leaseClient.connected() && !ensureCloudDns()) return false;
   const String url = String(nextCommandEndpoint) + "?since=" + knownLeaseState;
   if (!leaseRequest.begin(leaseClient, url)) return false;
 
   leaseRequest.addHeader("Authorization", String("Bearer ") + deviceToken);
   const int status = leaseRequest.GET();
+  lastLeaseStatus = status;
   if (status == 204) {
     leaseRequest.end();
     knownLeaseState = "idle";
@@ -183,7 +188,7 @@ bool pollManualLease() {
 
 void commandPollingTask(void*) {
   leaseClient.setCACert(renderCa);
-  leaseClient.setHandshakeTimeout(3);
+  leaseClient.setHandshakeTimeout(commandHandshakeTimeoutSec);
   leaseRequest.setReuse(true);
   leaseRequest.setConnectTimeout(commandConnectTimeoutMs);
   leaseRequest.setTimeout(commandRequestTimeoutMs);
@@ -203,7 +208,7 @@ void commandPollingTask(void*) {
     knownLeaseState = "idle";
     const uint32_t now = millis();
     if (now - lastFailureLogMs >= 5000) {
-      gatewayLog("Actuator", "lease polling failed; retrying");
+      gatewayLog("Actuator", "lease polling failed (HTTP %d); retrying", lastLeaseStatus);
       lastFailureLogMs = now;
     }
     vTaskDelay(pdMS_TO_TICKS(commandRetryDelayMs));

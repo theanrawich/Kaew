@@ -161,7 +161,9 @@ inline bool publishSensorBatch(const SensorReading* batch, size_t count) {
 
 inline void beginSensorPublisher() {
   sensorClient.setCACert(renderCa);
-  sensorClient.setHandshakeTimeout(3);
+  // A handshake that competes with the other HTTPS tasks can take over 3 s. Cutting it off
+  // forces a full new handshake 5 s later, which delays uploads more than waiting does.
+  sensorClient.setHandshakeTimeout(10);
   sensorRequest.setReuse(true);
   sensorRequest.setConnectTimeout(3000);
   sensorRequest.setTimeout(10000);
