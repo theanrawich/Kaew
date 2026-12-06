@@ -215,6 +215,18 @@ bool displayReady = false;
 uint64_t lastDisplayKey = UINT64_MAX;  // Never equals a real key, so the first frame always draws.
 // After setup, the display task is the only task that accesses Wire.
 
+void drawWifiStatus(bool connected) {
+  constexpr int x = displayWidth - 11;
+  if (connected) {
+    display.fillRect(x, 6, 2, 3, SSD1306_WHITE);
+    display.fillRect(x + 4, 4, 2, 5, SSD1306_WHITE);
+    display.fillRect(x + 8, 2, 2, 7, SSD1306_WHITE);
+  } else {
+    display.drawLine(x + 2, 2, x + 8, 8, SSD1306_WHITE);
+    display.drawLine(x + 8, 2, x + 2, 8, SSD1306_WHITE);
+  }
+}
+
 void drawClock(time_t now) {
   struct tm localTime;
   if (now < 1700000000 || !localtime_r(&now, &localTime)) {
@@ -241,6 +253,11 @@ void updateDisplay() {
   const ReminderState state = reminder.state();
   const uint32_t remainingSec = (reminder.remainingMs(nowMs) + 999) / 1000;
   const bool synced = now >= 1700000000;
+#if __has_include("gateway_wifi.h")
+  const bool wifiConnected = WiFi.status() == WL_CONNECTED;
+#else
+  const bool wifiConnected = false;
+#endif
 
   // Counting alternates countdown / clock every DISPLAY_ROTATE_SEC, starting with the countdown.
   const uint32_t rotateMs = DISPLAY_ROTATE_SEC * 1000UL;
@@ -251,6 +268,7 @@ void updateDisplay() {
   uint64_t key = static_cast<uint64_t>(state) << 60 | static_cast<uint64_t>(showCountdown) << 56;
   key |= showCountdown ? remainingSec : (synced ? static_cast<uint64_t>(now) : 0);
   if (state == ReminderState::Alarm) key |= static_cast<uint64_t>((nowMs / 500) & 1) << 55;  // blink
+  key |= static_cast<uint64_t>(wifiConnected) << 54;
   if (key == lastDisplayKey) return;
   lastDisplayKey = key;
 
@@ -263,6 +281,7 @@ void updateDisplay() {
     case ReminderState::Counting: display.println(showCountdown ? F("COUNTDOWN") : F("KAEW GATEWAY")); break;
     case ReminderState::Alarm: display.println(F("TIME'S UP!")); break;
   }
+  drawWifiStatus(wifiConnected);
   display.drawLine(0, 12, displayWidth - 1, 12, SSD1306_WHITE);
 
   if (state == ReminderState::Alarm) {
@@ -305,6 +324,7 @@ void beginDisplay() {
   display.setTextSize(1);
   display.setCursor(0, 0);
   display.println(F("KAEW GATEWAY"));
+  drawWifiStatus(false);
   display.display();
 }
 #endif
