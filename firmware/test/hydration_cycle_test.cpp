@@ -6,17 +6,25 @@
 #include <cstring>
 
 namespace {
+// Most cases are about the cup: keep the tank reported wet with every weight sample.
+bool autoTank = true;
+
+bool feed(HydrationCycle& cycle, float grams, uint32_t t, bool requestDecision = true) {
+  if (autoTank) cycle.onTankLevel(true, t);
+  return cycle.onWeight(grams, t, requestDecision);
+}
+
 constexpr HydrationSettings settings{200, 250, 30, 4, 8, 1200, 4000, 5, 0};
 
 void stable(HydrationCycle& cycle, float grams, uint32_t start) {
   for (uint32_t t = start; t <= start + 1000; t += 500) {
-    assert(!cycle.onWeight(grams, t) || t == start + 1000);
+    assert(!feed(cycle, grams, t) || t == start + 1000);
   }
 }
 
 void lift(HydrationCycle& cycle, uint32_t at) {
-  cycle.onWeight(0, at);
-  cycle.onWeight(0, at + 500);
+  feed(cycle, 0, at);
+  feed(cycle, 0, at + 500);
 }
 }  // namespace
 
@@ -43,7 +51,7 @@ int main() {
   assert(firstPulse.kind == HydrationRefillKind::PulseStarted && firstPulse.pulse == 1);
   assert(firstPulse.weightG == 200 && firstPulse.targetMl == 150);
   assert(cycle.takeRefillReport().kind == HydrationRefillKind::None);
-  cycle.onWeight(400, 1100);
+  feed(cycle, 400, 1100);
   assert(cycle.takeRefillReport().kind == HydrationRefillKind::TargetReached);
   stable(cycle, 400, 1200);
   assert(!cycle.pending());
@@ -63,9 +71,9 @@ int main() {
   assert(cycle.resolve(event.id, 25, 150, 6000) == 25);
   assert(cycle.pumpOn());
   assert(cycle.resolve(event.id, 25, 150, 6000) == 0);
-  cycle.onWeight(349, 6500);
+  feed(cycle, 349, 6500);
   assert(cycle.pumpOn());
-  cycle.onWeight(350, 7000);
+  feed(cycle, 350, 7000);
   assert(!cycle.pumpOn());
 
   stable(cycle, 350, 7500);
@@ -75,9 +83,9 @@ int main() {
   assert(cycle.tick(11000, false) == 20);
   assert(!cycle.pumpOn());
   assert(cycle.resolve(event.id, 25, 220, 11001) == 0);
-  cycle.onWeight(0, 11500);
+  feed(cycle, 0, 11500);
   assert(!cycle.pumpOn());
-  cycle.onWeight(0, 12000);
+  feed(cycle, 0, 12000);
   stable(cycle, 300, 12500);
   assert(cycle.pending() && cycle.event().noDrink);  // Same cup back, nothing drunk.
   assert(cycle.resolve(cycle.event().id, 25, 0, 13600) == 25);
@@ -86,10 +94,10 @@ int main() {
   stable(cycle, 260, 15000);
   event = cycle.event();
   for (uint32_t t = 16500; t < 31000; t += 500) {
-    cycle.onWeight(260, t);
+    feed(cycle, 260, t);
     assert(cycle.tick(t, true) == 0);
   }
-  cycle.onWeight(260, 31000);
+  feed(cycle, 260, 31000);
   assert(cycle.resolve(event.id, 25, 150, 31000) == 0);
   assert(cycle.tick(31000, true) == 20);
   assert(!cycle.pumpOn());
@@ -103,24 +111,30 @@ int main() {
   stable(deadline, 310, 2500);
   assert(deadline.resolve(deadline.event().id, 25, 150, 3500) == 25);
   for (uint32_t t = 4000; t <= 7500; t += 500) {
-    deadline.onWeight(320, t);
+    feed(deadline, 320, t);
     deadline.tick(t, true);
   }
   assert(!deadline.pumpOn());  // Pump duration reached its calibrated cap.
-  deadline.onWeight(320, 8000);
-  deadline.onWeight(320, 8500);
+  feed(deadline, 320, 8000);
+  feed(deadline, 320, 8500);
   assert(!deadline.pumpOn());  // Wait for three fresh samples after stopping.
-  deadline.onWeight(320, 9000);
+  feed(deadline, 320, 9000);
   assert(deadline.pumpOn());  // Water increased, but is still below the target.
   for (uint32_t t = 9500; t <= 13000; t += 500) {
-    deadline.onWeight(320, t);
+    feed(deadline, 320, t);
     deadline.tick(t, true);
   }
   stable(deadline, 320, 13500);
-  assert(!deadline.pumpOn());  // A pulse without measurable progress ends the refill.
+  assert(deadline.pumpOn());  // One pulse without progress may be air in the line: retry.
+  for (uint32_t t = 15000; t <= 18500; t += 500) {
+    feed(deadline, 320, t);
+    deadline.tick(t, true);
+  }
+  stable(deadline, 320, 19000);
+  assert(!deadline.pumpOn());  // A second pulse without progress ends the refill.
   const auto noProgress = deadline.takeRefillReport();
   assert(noProgress.kind == HydrationRefillKind::NoWeightGain);
-  assert(noProgress.pulse == 2 && noProgress.weightG == noProgress.startWeightG);
+  assert(noProgress.pulse == 3 && noProgress.weightG == noProgress.startWeightG);
 
   HydrationCycle stale(settings);
   stable(stale, 200, 0);
@@ -141,9 +155,9 @@ int main() {
     if (fromEmpty.pumpOn()) ++starts;
     if (starts == 12 || !fromEmpty.pumpOn()) break;
     cupWeight += 8.3f;
-    fromEmpty.onWeight(cupWeight, now + 500);
+    feed(fromEmpty, cupWeight, now + 500);
     cupWeight += 8.3f;
-    fromEmpty.onWeight(cupWeight, now + 1000);
+    feed(fromEmpty, cupWeight, now + 1000);
     stable(fromEmpty, cupWeight, now + 1500);
     now += 2500;
   }
@@ -187,21 +201,21 @@ int main() {
   stable(offline, 200, 0);
   assert(offline.tick(1000, false) == 20);
   assert(!offline.pumpOn());
-  offline.onWeight(0, 1500);
+  feed(offline, 0, 1500);
   assert(!offline.pumpOn());
 
   HydrationCycle starting(settings);
   for (uint32_t t = 0; t <= 1000; t += 500) {
-    assert(!starting.onWeight(200, t, false));
+    assert(!feed(starting, 200, t, false));
   }
   assert(!starting.pending());
-  assert(starting.onWeight(200, 1500));
+  assert(feed(starting, 200, 1500));
   assert(starting.event().estimatedDrunkMl == 0);
 
   HydrationCycle removed(settings);
   stable(removed, 200, 0);
   first = removed.event();
-  removed.onWeight(0, 1500);
+  feed(removed, 0, 1500);
   assert(removed.resolve(first.id, 25, 150, 1500) == 0);
   assert(!removed.pumpOn());
 
@@ -211,9 +225,9 @@ int main() {
   const auto placement = fullRefill.event();
   assert(fullRefill.requestFullRefill(1100));
   assert(fullRefill.resolve(placement.id, 25, 150, 1150) == 25);
-  fullRefill.onWeight(350, 1600);
+  feed(fullRefill, 350, 1600);
   assert(fullRefill.pumpOn());  // The automatic decision must not override a full refill.
-  fullRefill.onWeight(450, 2100);
+  feed(fullRefill, 450, 2100);
   assert(!fullRefill.refilling());
   stable(fullRefill, 450, 2600);
   assert(!fullRefill.requestFullRefill(3600));
@@ -223,10 +237,20 @@ int main() {
   assert(!interrupted.requestFullRefill(2201));  // Stale weight.
   stable(interrupted, 300, 2500);
   assert(interrupted.requestFullRefill(3500));
-  interrupted.onWeight(0, 3600);
+  feed(interrupted, 0, 3600);
   assert(!interrupted.refilling());
   assert(interrupted.takeRefillReport().kind == HydrationRefillKind::CupRemoved);
   assert(!interrupted.requestFullRefill(3600));
+
+  autoTank = false;
+
+  // No tank report yet: the pump stays locked.
+  HydrationCycle unknownTank(settings);
+  assert(unknownTank.tankEmpty(0));
+  stable(unknownTank, 200, 0);
+  assert(unknownTank.resolve(unknownTank.event().id, 25, 150, 1000) == 25);
+  assert(!unknownTank.refilling());
+  assert(unknownTank.takeRefillReport().kind == HydrationRefillKind::TankEmpty);
 
   // A dry tank blocks the automatic refill but still sets the reminder.
   HydrationCycle dryTank(settings);
@@ -259,14 +283,48 @@ int main() {
   stable(staleTank, 200, 0);
   staleTank.onTankLevel(true, 1000);
   assert(staleTank.resolve(staleTank.event().id, 25, 150, 1000) == 25 && staleTank.pumpOn());
-  staleTank.onWeight(250, 2000);
-  staleTank.onWeight(260, 3000);
+  feed(staleTank, 250, 2000);
+  feed(staleTank, 260, 3000);
   staleTank.tick(3500, true);
   assert(staleTank.pumpOn());  // Still fresh at 2.5 s.
-  staleTank.onWeight(270, 4000);
+  feed(staleTank, 270, 4000);
   staleTank.tick(4100, true);
   assert(!staleTank.refilling());
   assert(staleTank.takeRefillReport().kind == HydrationRefillKind::TankEmpty);
+
+  // Calibrated flow: a nearly empty tank still reads wet but delivers a trickle.
+  autoTank = true;
+  constexpr HydrationSettings flowSettings{200, 250, 30, 4, 8, 1200, 4000, 5, 20};
+  HydrationCycle trickle(flowSettings);
+  stable(trickle, 200, 0);
+  assert(trickle.resolve(trickle.event().id, 25, 150, 1000) == 25 && trickle.pumpOn());
+  for (uint32_t t = 1500; t <= 5000; t += 500) feed(trickle, 205, t);
+  assert(!trickle.pumpOn() && trickle.refilling());  // 4 s pulse should give ~80 mL.
+  stable(trickle, 210, 5500);
+  assert(trickle.pumpOn());  // First weak pulse: maybe air, retry.
+  for (uint32_t t = 7000; t <= 10500; t += 500) feed(trickle, 212, t);
+  stable(trickle, 215, 11000);
+  assert(!trickle.refilling());  // Second weak pulse: stop this refill.
+  assert(trickle.takeRefillReport().kind == HydrationRefillKind::LowFlow);
+  assert(!trickle.tankEmpty(12000));  // Only the level sensor reports an empty tank.
+  lift(trickle, 12500);
+  stable(trickle, 210, 13500);
+  assert(trickle.resolve(trickle.event().id, 25, 150, 14500) == 25);
+  assert(trickle.pumpOn());  // The next refill tries again.
+
+  // Air in the line: a weak first pulse, then normal flow, keeps filling.
+  HydrationCycle primed(flowSettings);
+  stable(primed, 200, 0);
+  assert(primed.resolve(primed.event().id, 25, 150, 1000) == 25);
+  for (uint32_t t = 1500; t <= 5000; t += 500) feed(primed, 203, t);
+  stable(primed, 203, 5500);
+  assert(primed.pumpOn());
+  for (uint32_t t = 7000; t <= 10500; t += 500) feed(primed, 270, t);
+  stable(primed, 280, 11000);
+  assert(primed.pumpOn());
+  feed(primed, 350, 12500);
+  assert(!primed.refilling());
+  assert(primed.takeRefillReport().kind == HydrationRefillKind::TargetReached);
 
   DrinkReminder reminder(1200000, 200, 30);
   reminder.onWeight(310, 10);
