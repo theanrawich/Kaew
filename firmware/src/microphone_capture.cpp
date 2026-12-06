@@ -1,4 +1,5 @@
 #include "microphone_capture.h"
+#include "gateway_log.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -72,9 +73,9 @@ void normalize(Clip &clip) {
   }
   const float rms = sqrtf(static_cast<float>(squares) / clip.samples);
   const float gain = min(7.0f, 23000.0f / max(peak, int32_t{1}));
-  Serial.printf("[clip %lu] peak %ld rms %.1f clipped %u gain %.3fx\n",
-                static_cast<unsigned long>(clip.id), static_cast<long>(peak),
-                rms, static_cast<unsigned>(clipped), gain);
+  gatewayLog("Mic", "clip %lu: peak %ld rms %.1f clipped %u gain %.3fx",
+             static_cast<unsigned long>(clip.id), static_cast<long>(peak),
+             rms, static_cast<unsigned>(clipped), gain);
   // The target peak keeps all normalized samples within the int16_t range.
   for (size_t i = 0; i < clip.samples; ++i)
     clip.pcm[i] = static_cast<int16_t>(clip.pcm[i] * gain);
@@ -133,18 +134,18 @@ bool isFullRefillCommand(const String& response) {
 }
 
 void sendWav(Clip &clip) {
-  const String label = String("[clip ") + clip.id + "] ";
+  const String label = String("clip ") + clip.id + ": ";
   const size_t pcmBytes = clip.samples * sizeof(int16_t);
   wavHeader(clip.header, pcmBytes);
   // Use the enclosing object representation so the payload spans both arrays.
   auto *wav = reinterpret_cast<uint8_t *>(&clip) + offsetof(Clip, header);
   constexpr char endpoint[] = "https://kaew-cloud.onrender.com/api/stt/typhoon";
-  Serial.println(label + "sending...");
+  gatewayLog("Mic", "%ssending...", label.c_str());
   if (WiFi.status() != WL_CONNECTED) {
     const uint32_t start = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) delay(20);
     if (WiFi.status() != WL_CONNECTED) {
-      Serial.println(label + "WiFi connection timed out.");
+      gatewayLog("Mic", "%sWiFi connection timed out.", label.c_str());
       return;
     }
   }
@@ -152,7 +153,7 @@ void sendWav(Clip &clip) {
     const uint32_t start = millis();
     while (time(nullptr) < 1700000000 && millis() - start < timeoutMs) delay(20);
     if (time(nullptr) < 1700000000) {
-      Serial.println(label + "TLS clock synchronization timed out.");
+      gatewayLog("Mic", "%sTLS clock synchronization timed out.", label.c_str());
       return;
     }
   }
@@ -164,11 +165,11 @@ void sendWav(Clip &clip) {
   http.setTimeout(65000);  // Cloud allows 60 s for Typhoon.
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if (!ensureCloudDns()) {
-    Serial.println(label + "Cloud host not resolved; skipping STT upload.");
+    gatewayLog("Mic", "%sCloud host not resolved; skipping STT upload.", label.c_str());
     return;
   }
   if (!http.begin(client, endpoint)) {
-    Serial.println(label + "Unable to initialize STT request.");
+    gatewayLog("Mic", "%sUnable to initialize STT request.", label.c_str());
     return;
   }
   http.addHeader("Authorization", String("Bearer ") + uploadToken);
@@ -179,7 +180,7 @@ void sendWav(Clip &clip) {
     xQueueOverwrite(voiceFullRefillRequests, &clip.capturedAt);
   }
   http.end();
-  Serial.printf("[clip %lu] upload HTTP result: %d\n", static_cast<unsigned long>(clip.id), code);
+  gatewayLog("Mic", "clip %lu: upload HTTP result %d", static_cast<unsigned long>(clip.id), code);
 }
 
 
@@ -200,13 +201,13 @@ void queueClip(size_t samples) {
   captureBuffer->samples = samples;
   Clip *next = nullptr;
   if (xQueueReceive(freeClips, &next, 0) != pdTRUE) {
-    Serial.printf("[clip %lu] upload backlog full, dropped\n",
-                  static_cast<unsigned long>(captureBuffer->id));
+    gatewayLog("Mic", "clip %lu: upload backlog full, dropped",
+               static_cast<unsigned long>(captureBuffer->id));
     return;
   }
-  Serial.printf("[clip %lu] captured %u ms\n",
-                static_cast<unsigned long>(captureBuffer->id),
-                static_cast<unsigned>(samples * 1000 / sampleRate));
+  gatewayLog("Mic", "clip %lu: captured %u ms",
+             static_cast<unsigned long>(captureBuffer->id),
+             static_cast<unsigned>(samples * 1000 / sampleRate));
   xQueueSend(readyClips, &captureBuffer, 0);
   captureBuffer = next;
 }
@@ -235,7 +236,7 @@ bool startMicrophoneCapture() {
                                   &uploader, 0) == pdPASS) {
         if (xTaskCreatePinnedToCore(acquireMicrophone, "kaew-mic", 4096, nullptr, TaskPriority::mic,
                                     nullptr, TaskPriority::micCore) == pdPASS) {
-          Serial.println("Calibrating microphone background noise.");
+          gatewayLog("Mic", "Calibrating background noise.");
           return true;
         }
         vTaskDelete(uploader);
@@ -269,7 +270,7 @@ void readMicrophoneCapture() {
     speechCapture.resetUtterance();
     frameSize = 0;
     dcPrevIn = dcPrevOut = 0;
-    Serial.println("Microphone read interrupted; discarded partial audio.");
+    gatewayLog("Mic", "Read interrupted; discarded partial audio.");
     delay(20);
     return;
   }
@@ -282,7 +283,7 @@ void readMicrophoneCapture() {
     const bool wasListening = speechCapture.listening();
     const size_t completed = speechCapture.push(frame, captureBuffer->pcm);
     if (!wasListening && speechCapture.listening())
-      Serial.printf("Listening. Background RMS %.1f\n", speechCapture.backgroundRms());
+      gatewayLog("Mic", "Listening. Background RMS %.1f", speechCapture.backgroundRms());
     if (completed > 0) queueClip(completed);
   }
 }

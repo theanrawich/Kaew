@@ -4,6 +4,8 @@
 #include <WiFi.h>
 #include <atomic>
 
+#include "gateway_log.h"
+
 constexpr char cloudHost[] = "kaew-cloud.onrender.com";
 constexpr uint8_t cloudDnsAttempts = 3;
 constexpr uint8_t cloudDnsFailuresBeforeReconnect = 5;
@@ -29,15 +31,15 @@ inline bool ensureCloudDns() {
   }
 
   const uint8_t failures = ++consecutiveFailures;
-  Serial.printf("DNS | %s not resolved (%u in a row, DNS %s)\n", cloudHost, failures,
-                WiFi.dnsIP().toString().c_str());
+  gatewayLog("DNS", "%s not resolved (%u in a row, DNS %s)", cloudHost, failures,
+             WiFi.dnsIP().toString().c_str());
   if (failures >= cloudDnsFailuresBeforeReconnect) {
     const uint32_t now = millis();
     uint32_t last = lastReconnectAt.load();
     if ((last == 0 || now - last >= cloudReconnectCooldownMs) &&
         lastReconnectAt.compare_exchange_strong(last, now)) {
       consecutiveFailures = 0;
-      Serial.println("DNS | reconnecting Wi-Fi for a fresh lease");
+      gatewayLog("DNS", "reconnecting Wi-Fi for a fresh lease");
       WiFi.reconnect();
     }
   }

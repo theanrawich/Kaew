@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gateway_log.h"
 #include "sensor_queue.h"
 
 struct SensorLabel {
@@ -124,7 +125,7 @@ inline bool publishSensorBatch(const SensorReading* batch, size_t count) {
   if (!sensorUploadReady() || count == 0 || count > sensorBatchLimit) return false;
   String payload;
   if (!encodeSensorBatch(batch, count, payload)) {
-    Serial.println("Could not encode sensor batch");
+    gatewayLog("Sensor", "could not encode batch");
     uploadFailed = true;
     lastUploadFailureMs = millis();
     return false;
@@ -136,7 +137,7 @@ inline bool publishSensorBatch(const SensorReading* batch, size_t count) {
     return false;
   }
   if (!sensorRequest.begin(sensorClient, sensorEndpoint)) {
-    Serial.println("Could not initialize sensor HTTPS request");
+    gatewayLog("Sensor", "could not initialize HTTPS request");
     uploadFailed = true;
     lastUploadFailureMs = millis();
     return false;
@@ -153,7 +154,7 @@ inline bool publishSensorBatch(const SensorReading* batch, size_t count) {
   uploadFailed = !confirmed;
   if (uploadFailed) {
     lastUploadFailureMs = millis();
-    Serial.printf("Sensor batch not confirmed (HTTP %d)\n", status);
+    gatewayLog("Sensor", "batch not confirmed (HTTP %d)", status);
   }
   return confirmed;
 }
@@ -165,7 +166,7 @@ inline void beginSensorPublisher() {
   sensorRequest.setConnectTimeout(3000);
   sensorRequest.setTimeout(10000);
   sensorRequest.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!sensorDeviceToken[0]) Serial.println("Sensor upload disabled: configure KAEW_DEVICE_TOKEN");
+  if (!sensorDeviceToken[0]) gatewayLog("Sensor", "upload disabled: configure KAEW_DEVICE_TOKEN");
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   // Modem sleep can drop DNS replies and TLS packets while the link looks fine.

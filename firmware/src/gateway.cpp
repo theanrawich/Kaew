@@ -11,6 +11,7 @@
 #include <mbedtls/platform.h>
 
 #include "drink_reminder.h"
+#include "gateway_log.h"
 #include "actuator_control.h"
 #include "hydration_client.h"
 #include "hydration_cycle.h"
@@ -144,9 +145,9 @@ void updatePumpOutput() {
     case HydrationRefillKind::NoWeightGain: message = "weight gain too small"; break;
     case HydrationRefillKind::PulseLimit: message = "pulse limit reached"; break;
   }
-  Serial.printf("Hydration | %s; pulse=%u weight=%.2f g delta=%.2f g target=%u mL age=%lu ms\n",
-                message, report.pulse, report.weightG, report.weightG - report.startWeightG,
-                static_cast<unsigned>(report.targetMl), static_cast<unsigned long>(report.sampleAgeMs));
+  gatewayLog("Hydration", "%s; pulse=%u weight=%.2f g delta=%.2f g target=%u mL age=%lu ms",
+             message, report.pulse, report.weightG, report.weightG - report.startWeightG,
+             static_cast<unsigned>(report.targetMl), static_cast<unsigned long>(report.sampleAgeMs));
 }
 
 #if __has_include("gateway_wifi.h")
@@ -157,10 +158,10 @@ void logWifiSignal() {
   if (now - lastLoggedAt < 10000) return;
   lastLoggedAt = now;
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("WiFi | %s RSSI %d dBm, IP %s, DNS %s\n", WiFi.SSID().c_str(), WiFi.RSSI(),
-                  WiFi.localIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
+    gatewayLog("WiFi", "%s RSSI %d dBm, IP %s, DNS %s", WiFi.SSID().c_str(), WiFi.RSSI(),
+               WiFi.localIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
   } else {
-    Serial.printf("WiFi | not connected (status %d)\n", static_cast<int>(WiFi.status()));
+    gatewayLog("WiFi", "not connected (status %d)", static_cast<int>(WiFi.status()));
   }
 }
 
@@ -201,8 +202,8 @@ void updateHydration() {
     voiceRefillActive = hydration.requestFullRefill(now);
     updatePumpOutput();
     if (voiceRefillActive) {
-      Serial.printf("Hydration | voice command: target %u mL\n",
-                    static_cast<unsigned>(hydrationSettings.maxWaterMl));
+      gatewayLog("Hydration", "voice command: target %u mL",
+                 static_cast<unsigned>(hydrationSettings.maxWaterMl));
     }
   }
 #endif
@@ -214,15 +215,15 @@ void updateHydration() {
     const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now);
     if (minutes) {
       reminder.setCycleMinutes(minutes);
-      Serial.printf("Hydration | Typhoon: %u min, target %u mL\n",
-                    static_cast<unsigned>(minutes), static_cast<unsigned>(reply.targetWaterMl));
+      gatewayLog("Hydration", "Typhoon: %u min, target %u mL",
+                 static_cast<unsigned>(minutes), static_cast<unsigned>(reply.targetWaterMl));
     }
   }
 #endif
   const uint8_t minutes = hydration.tick(now, online);
   if (minutes) {
     reminder.setCycleMinutes(minutes);
-    Serial.printf("Hydration | fallback: %u min, automatic refill skipped\n", static_cast<unsigned>(minutes));
+    gatewayLog("Hydration", "fallback: %u min, automatic refill skipped", static_cast<unsigned>(minutes));
   }
   updatePumpOutput();
 }
@@ -335,7 +336,7 @@ void beginDisplay() {
   displayReady = display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
   if (!displayReady) displayReady = display.begin(SSD1306_SWITCHCAPVCC, 0x3D);
   if (!displayReady) {
-    Serial.println("OLED not detected at I2C address 0x3C or 0x3D");
+    gatewayLog("Display", "OLED not detected at I2C address 0x3C or 0x3D");
     return;
   }
   display.setRotation(2); // Rotate 180 degrees to match the OLED mounting.
@@ -390,7 +391,7 @@ void enqueue(SensorKind sensor, float value, uint8_t nodeId = gatewayNodeId) {
   const auto now = std::time(nullptr);
   const PendingReading reading{now >= 1700000000 ? now : 0, value, sensor, nodeId};
   if (xQueueSend(pendingReadings, &reading, 0) != pdPASS) {
-    Serial.println("Sensor RAM queue full: reading dropped");
+    gatewayLog("Sensor", "RAM queue full: reading dropped");
   }
 }
 
@@ -402,9 +403,9 @@ void storeReadings(void*) {
     const auto result = outbox.append(reading.sensor, reading.value, reading.capturedAt, reading.nodeId);
     xSemaphoreGive(queueMutex);
     if (result == QueueAppend::DroppedOldest) {
-      Serial.println("Sensor Flash queue full: dropped oldest reading");
+      gatewayLog("Sensor", "Flash queue full: dropped oldest reading");
     } else if (result == QueueAppend::Failed) {
-      Serial.println("Sensor reading could not be saved to Flash");
+      gatewayLog("Sensor", "reading could not be saved to Flash");
     }
   }
 }
@@ -415,8 +416,9 @@ void handleTdsVoltage(float voltage, uint8_t nodeId) {
   const float ppm = tdsPpmFromVoltage(voltage, waterTempC);
   if (!validSensorValue(SensorKind::Tds, ppm)) return;
   enqueue(SensorKind::Tds, ppm, nodeId);
-  Serial.printf("Node UART | tds_v = %.3f V @ %.1f C (%s) -> %.1f ppm\n", voltage, waterTempC,
-                haveTemperature ? "measured" : "default", ppm);
+  char note[32];
+  snprintf(note, sizeof(note), "@ %.1f C (%s)", waterTempC, haveTemperature ? "measured" : "default");
+  gatewayLogSensor(nodeId, GatewaySensorCells().set(ColTds, ppm).set(ColTdsVoltage, voltage), note);
 }
 
 void readNodeUart() {
@@ -432,7 +434,13 @@ void readNodeUart() {
       }
       if (sensor == SensorKind::Weight) processCupWeight(value, millis());
       enqueue(sensor, value, nodeId);
-      Serial.printf("Node UART | node %u %s = %.3f\n", static_cast<unsigned>(nodeId), labelFor(sensor).name, value);
+      switch (sensor) {
+        case SensorKind::Temperature: gatewayLogSensor(nodeId, ColTemperature, value); break;
+        case SensorKind::Tds: gatewayLogSensor(nodeId, ColTds, value); break;
+        case SensorKind::TdsVoltage: gatewayLogSensor(nodeId, ColTdsVoltage, value); break;
+        case SensorKind::Weight: gatewayLogSensor(nodeId, ColWeight, value); break;
+        case SensorKind::WaterLevel: gatewayLogSensor(nodeId, ColWaterLevel, value); break;
+      }
     }
   }
 }
@@ -449,9 +457,9 @@ void readTemperature() {
       lastTemperatureC = celsius;
       haveTemperature = true;
       enqueue(SensorKind::Temperature, celsius);
-      Serial.printf("Temperature | %.2f C\n", celsius);
+      gatewayLogSensor(0, ColTemperature, celsius);
     } else {
-      Serial.println("DS18B20 not ready");
+      gatewayLog("Temperature", "DS18B20 not ready");
     }
     return;
   }
@@ -476,7 +484,7 @@ void queueDrinkReminder() {
   esp_fill_random(&sequence, sizeof(sequence));
   const ReminderEvent event{sequence | 1, millis()};
   if (xQueueSend(reminderEvents, &event, 0) != pdPASS) {
-    Serial.println("Telegram reminder queue full");
+    gatewayLog("Telegram", "reminder queue full");
   }
 }
 
@@ -493,7 +501,7 @@ void uploadDrinkReminder() {
   if (now - event.raisedAt >= reminderLifetimeMs) {
     xQueueReceive(reminderEvents, &event, 0);
     retryPending = false;
-    Serial.println("Telegram reminder expired before delivery");
+    gatewayLog("Telegram", "reminder expired before delivery");
     return;
   }
   if (!cloudUploadReady() || (retryPending && now - lastAttempt < uploadRetryMs)) return;
@@ -502,11 +510,11 @@ void uploadDrinkReminder() {
   if (status == 204) {
     xQueueReceive(reminderEvents, &event, 0);
     retryPending = false;
-    Serial.println("Telegram reminder delivered");
+    gatewayLog("Telegram", "reminder delivered");
   } else {
     lastAttempt = millis();
     retryPending = true;
-    Serial.printf("Telegram reminder not delivered (HTTP %d); retrying\n", status);
+    gatewayLog("Telegram", "reminder not delivered (HTTP %d); retrying", status);
   }
 }
 #endif
@@ -520,10 +528,10 @@ void updateReminder() {
   lastState = state;
   setSpeakerAlarm(state == ReminderState::Alarm);
   switch (state) {
-    case ReminderState::Idle: Serial.println("Reminder | cup lifted: idle"); break;
-    case ReminderState::Counting: Serial.printf("Reminder | cup placed: counting %d s\n", COUNTDOWN_SEC); break;
+    case ReminderState::Idle: gatewayLog("Reminder", "cup lifted: idle"); break;
+    case ReminderState::Counting: gatewayLog("Reminder", "cup placed: counting %d s", COUNTDOWN_SEC); break;
     case ReminderState::Alarm:
-      Serial.println("Reminder | time's up: alarm on");
+      gatewayLog("Reminder", "time's up: alarm on");
 #if __has_include("gateway_wifi.h")
       queueDrinkReminder();
 #endif
@@ -560,7 +568,7 @@ void uploadReadings(void*) {
         saved = outbox.acknowledge(batch[i].sequence);
         xSemaphoreGive(queueMutex);
         if (!saved) {
-          Serial.println("Could not acknowledge sensor upload in Flash; retrying");
+          gatewayLog("Sensor", "could not acknowledge upload in Flash; retrying");
           delay(1000);
         }
       } while (!saved);
@@ -575,6 +583,7 @@ void uploadReadings(void*) {
 void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
   Serial.begin(115200);
+  gatewayLogHeader();
 #if __has_include("gateway_wifi.h")
   // Concurrent cloud connections exhaust the SDK's internal-only TLS heap.
   // Install the allocator before starting any HTTPS tasks.
@@ -585,24 +594,24 @@ void setup() {
                                          MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         },
         heap_caps_free);
-    Serial.println(status == 0 ? "TLS | PSRAM allocator active" : "TLS | PSRAM allocator setup failed");
+    gatewayLog("TLS", "%s", status == 0 ? "PSRAM allocator active" : "PSRAM allocator setup failed");
   }
 #endif
   beginActuatorControl();
 #if USE_DISPLAY
   beginDisplay();
   if (displayReady && xTaskCreate(runDisplay, "kaew-display", 4096, nullptr, TaskPriority::display, nullptr) != pdPASS) {
-    Serial.println("Could not start OLED display task");
+    gatewayLog("Display", "could not start OLED display task");
   }
 #endif
   Serial1.setRxBufferSize(2048);
   Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
-  Serial.printf("Sensor UART RX on GPIO %d\n", gatewayRxPin);
+  gatewayLog("Node UART", "RX on GPIO %d", gatewayRxPin);
 #if USE_TEMP
   temperature.begin();
   temperature.setWaitForConversion(false);
 #else
-  Serial.println("Temperature off (USE_TEMP=0): TDS uses 25 C");
+  gatewayLog("Temperature", "off (USE_TEMP=0): TDS uses 25 C");
 #endif
 
   if (queuePartition.begin() && outbox.begin(newQueueSequenceSeed())) queueMutex = xSemaphoreCreateMutex();
@@ -612,10 +621,10 @@ void setup() {
         xTaskCreate(storeReadings, "kaew-store", 4096, nullptr, TaskPriority::store, nullptr) != pdPASS) {
       if (pendingReadings) vQueueDelete(pendingReadings);
       pendingReadings = nullptr;
-      Serial.println("Could not start sensor storage task");
+      gatewayLog("Sensor", "could not start storage task");
     }
   } else {
-    Serial.println("Sensor Flash queue unavailable: check partition table");
+    gatewayLog("Sensor", "Flash queue unavailable: check partition table");
   }
 
 #if __has_include("gateway_wifi.h")
@@ -630,31 +639,31 @@ void setup() {
       if (hydrationReplies) vQueueDelete(hydrationReplies);
       hydrationRequests = nullptr;
       hydrationReplies = nullptr;
-      Serial.println("Hydration | Typhoon task unavailable; using fallback");
+      gatewayLog("Hydration", "Typhoon task unavailable; using fallback");
     }
   }
   if (sensorDeviceToken[0]) {
     reminderEvents = xQueueCreate(4, sizeof(ReminderEvent));
-    if (!reminderEvents) Serial.println("Could not create Telegram reminder queue");
+    if (!reminderEvents) gatewayLog("Telegram", "could not create reminder queue");
   }
   if ((queueMutex || reminderEvents) &&
       xTaskCreate(uploadReadings, "kaew-upload", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
     if (reminderEvents) vQueueDelete(reminderEvents);
     reminderEvents = nullptr;
-    Serial.println("Could not start cloud upload task");
+    gatewayLog("Cloud", "could not start upload task");
   }
 #if USE_MIC
-  if (!startMicrophoneCapture()) Serial.println("Voice unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
+  if (!startMicrophoneCapture()) gatewayLog("Mic", "voice unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
 #else
-  Serial.println("Microphone off (USE_MIC=0)");
+  gatewayLog("Mic", "off (USE_MIC=0)");
 #endif
 #if USE_SPEAKER
-  if (!startSpeakerPlayback()) Serial.println("Speaker unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
+  if (!startSpeakerPlayback()) gatewayLog("Speaker", "unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
 #else
-  Serial.println("Speaker off (USE_SPEAKER=0)");
+  gatewayLog("Speaker", "off (USE_SPEAKER=0)");
 #endif
 #else
-  Serial.println("Cloud upload disabled: configure include/gateway_wifi.h");
+  gatewayLog("Cloud", "upload disabled: configure include/gateway_wifi.h");
 #endif
 }
 

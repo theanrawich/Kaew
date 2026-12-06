@@ -13,6 +13,7 @@
 #include <memory>
 
 #include "alarm_tone.h"
+#include "gateway_log.h"
 #include "cloud_dns.h"
 #include "gateway_wifi.h"
 #include "render_ca.h"
@@ -114,7 +115,7 @@ bool pollSpeaker(String& pendingAck, bool startup = false) {
     const int status = http.POST(pendingAck);
     http.end();
     if (status != HTTP_CODE_NO_CONTENT) {
-      Serial.printf("Speaker: TTS acknowledgement failed (HTTP %d)\n", status);
+      gatewayLog("Speaker", "TTS acknowledgement failed (HTTP %d)", status);
       return false;
     }
     pendingAck = "";
@@ -127,20 +128,20 @@ bool pollSpeaker(String& pendingAck, bool startup = false) {
   if (status != HTTP_CODE_OK) {
     http.end();
     if (!startup && status == HTTP_CODE_NO_CONTENT) return true;
-    Serial.printf("Speaker: TTS request failed (HTTP %d)\n", status);
+    gatewayLog("Speaker", "TTS request failed (HTTP %d)", status);
     return false;
   }
 
   const String jobId = http.header(jobHeader);
   if (!startup && jobId.length() != 36) {
     http.end();
-    Serial.println("Speaker: missing or invalid TTS job ID");
+    gatewayLog("Speaker", "missing or invalid TTS job ID");
     return false;
   }
   const int size = http.getSize();
   if (size <= static_cast<int>(speakerWavHeaderBytes) || size > maxWavBytes) {
     http.end();
-    Serial.printf("Speaker: unsupported WAV length (%d bytes)\n", size);
+    gatewayLog("Speaker", "unsupported WAV length (%d bytes)", size);
     return false;
   }
   // Keep the whole clip in PSRAM so a slow Wi-Fi transfer can't starve I2S.
@@ -149,16 +150,16 @@ bool pollSpeaker(String& pendingAck, bool startup = false) {
   const bool downloaded = wav && readWav(http, wav.get(), size);
   http.end();
   if (!downloaded || !isSpeakerWav(wav.get(), size)) {
-    Serial.println("Speaker: WAV download incomplete, invalid or out of PSRAM");
+    gatewayLog("Speaker", "WAV download incomplete, invalid or out of PSRAM");
     return false;
   }
-  Serial.printf("Speaker: received %d bytes of WAV\n", size);
-  Serial.println("Speaker: starting playback");
+  gatewayLog("Speaker", "received %d bytes of WAV", size);
+  gatewayLog("Speaker", "starting playback");
   if (playWav(wav.get(), size)) {
     if (!startup) pendingAck = jobId;
     return true;
   }
-  Serial.println("Speaker: I2S write failed");
+  gatewayLog("Speaker", "I2S write failed");
   return false;
 }
 
@@ -182,7 +183,7 @@ void runSpeaker(void*) {
   for (;;) {
     if (startupPending.load() && millis() - startedAt >= startupWindowMs) {
       startupPending.store(false);
-      Serial.println("Speaker: Wi-Fi announcement deferred until the cloud is reachable");
+      gatewayLog("Speaker", "Wi-Fi announcement deferred until the cloud is reachable");
     }
     if (alarmOn.load()) {
       playAlarmBlock(alarmFrame);
@@ -199,7 +200,7 @@ void runSpeaker(void*) {
       startupPlayed = pollSpeaker(pendingAck, true);
       if (startupPlayed) {
         startupPending.store(false);
-        Serial.println("Speaker: played Wi-Fi connected");
+        gatewayLog("Speaker", "played Wi-Fi connected");
         continue;
       }
       nextStartupAttemptAt = millis() + 10000;
