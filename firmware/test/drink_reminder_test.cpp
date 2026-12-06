@@ -29,6 +29,17 @@ int main() {
   assert(r.remainingMs(2000) == 20 * 60 * 1000UL);
   assert(r.remainingMs(2000 + 60000) == 19 * 60 * 1000UL);
 
+  // A fallback learned from the cloud applies to the next cup, not the one counting now.
+  r.setDefaultMinutes(1);
+  assert(r.remainingMs(2000) == 20 * 60 * 1000UL);
+  feed(r, 10, 3000);
+  feed(r, 205, 4000);
+  assert(r.remainingMs(4000) == 60 * 1000UL);
+  r.setDefaultMinutes(20);
+  feed(r, 10, 4500);
+  feed(r, 205, 4600);
+  assert(r.remainingMs(4600) == 20 * 60 * 1000UL);
+
   // Lifting the cup mid-countdown resets it.
   feed(r, 10, 5000);
   assert(r.state() == ReminderState::Idle);

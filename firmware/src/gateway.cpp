@@ -211,7 +211,8 @@ void fetchHydrationDecisions(void*) {
     if (xQueueReceive(hydrationRequests, &event, portMAX_DELAY) != pdPASS) continue;
     if (!cloudUploadReady() || millis() - event.startedAt >= HydrationCycle::responseWindowMs) continue;
     HydrationReply reply{};
-    if (requestHydrationDecision(event, hydrationSettings.maxWaterMl, reply)) {
+    // A failed decision can still carry the reminder to use offline for the user's range.
+    if (requestHydrationDecision(event, hydrationSettings.maxWaterMl, reply) || reply.fallbackMinutes) {
       xQueueOverwrite(hydrationReplies, &reply);
     }
   }
@@ -249,6 +250,13 @@ void updateHydration() {
   online = hydrationRequests && cloudUploadReady();
   HydrationReply reply;
   if (hydrationReplies && xQueueReceive(hydrationReplies, &reply, 0) == pdPASS) {
+    if (reply.fallbackMinutes) {
+      // A new cup starts at the user's range instead of the built-in 20 minutes; a pending
+      // event still waiting for the AI shows it at once.
+      hydration.setFallbackMinutes(reply.fallbackMinutes);
+      reminder.setDefaultMinutes(reply.fallbackMinutes);
+      if (hydration.pending()) reminder.setCycleMinutes(reply.fallbackMinutes);
+    }
     const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now,
                                               reply.fallbackMinutes);
     if (minutes) {
