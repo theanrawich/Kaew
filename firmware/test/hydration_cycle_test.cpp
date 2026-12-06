@@ -133,16 +133,10 @@ int main() {
     deadline.tick(t, true);
   }
   stable(deadline, 320, 13500);
-  assert(deadline.pumpOn());  // One pulse without progress may be air in the line: retry.
-  for (uint32_t t = 15000; t <= 18500; t += 500) {
-    feed(deadline, 320, t);
-    deadline.tick(t, true);
-  }
-  stable(deadline, 320, 19000);
-  assert(!deadline.pumpOn());  // A second pulse without progress ends the refill.
+  assert(!deadline.pumpOn() && !deadline.refilling());  // A pulse without progress ends the refill.
   const auto noProgress = deadline.takeRefillReport();
   assert(noProgress.kind == HydrationRefillKind::NoWeightGain);
-  assert(noProgress.pulse == 3 && noProgress.weightG == noProgress.startWeightG);
+  assert(noProgress.pulse == 2 && noProgress.weightG == noProgress.startWeightG);
 
   HydrationCycle stale(settings);
   stable(stale, 200, 0);
@@ -309,30 +303,13 @@ int main() {
   for (uint32_t t = 1500; t <= 5000; t += 500) feed(trickle, 205, t);
   assert(!trickle.pumpOn() && trickle.refilling());  // 4 s pulse should give ~80 mL.
   stable(trickle, 210, 5500);
-  assert(trickle.pumpOn());  // First weak pulse: maybe air, retry.
-  for (uint32_t t = 7000; t <= 10500; t += 500) feed(trickle, 212, t);
-  stable(trickle, 215, 11000);
-  assert(!trickle.refilling());  // Second weak pulse: stop this refill.
+  assert(!trickle.pumpOn() && !trickle.refilling());  // First weak pulse: stop this refill.
   assert(trickle.takeRefillReport().kind == HydrationRefillKind::LowFlow);
-  assert(!trickle.tankEmpty(12000));  // Only the level sensor reports an empty tank.
-  lift(trickle, 12500);
-  stable(trickle, 210, 13500);
-  assert(decide(trickle, trickle.event().id, 25, 150, 14500) == 25);
+  assert(!trickle.tankEmpty(7000));  // Only the level sensor reports an empty tank.
+  lift(trickle, 7500);
+  stable(trickle, 210, 8500);
+  assert(decide(trickle, trickle.event().id, 25, 150, 9500) == 25);
   assert(trickle.pumpOn());  // The next refill tries again.
-
-  // Air in the line: a weak first pulse, then normal flow, keeps filling.
-  HydrationCycle primed(flowSettings);
-  stable(primed, 200, 0);
-  assert(decide(primed, primed.event().id, 25, 150, 1000) == 25);
-  for (uint32_t t = 1500; t <= 5000; t += 500) feed(primed, 203, t);
-  stable(primed, 203, 5500);
-  assert(primed.pumpOn());
-  for (uint32_t t = 7000; t <= 10500; t += 500) feed(primed, 270, t);
-  stable(primed, 280, 11000);
-  assert(primed.pumpOn());
-  feed(primed, 350, 12500);
-  assert(!primed.refilling());
-  assert(primed.takeRefillReport().kind == HydrationRefillKind::TargetReached);
 
   DrinkReminder reminder(1200000, 200, 30);
   reminder.onWeight(310, 10);

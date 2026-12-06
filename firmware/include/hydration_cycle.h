@@ -45,11 +45,10 @@ public:
   static constexpr uint32_t responseWindowMs = 15000;
   // The node reports the tank level about every 500 ms; older data counts as dry.
   static constexpr uint32_t maxTankLevelAgeMs = 3000;
-  // A pulse should deliver at least this share of the calibrated flow. The flow varies
-  // (air in the line, priming), so one weak pulse only earns a retry; a second weak pulse
-  // in a row stops this refill. Only the level sensor locks the pump or asks for a tank refill.
+  // A pulse should deliver at least this share of the calibrated flow. The first weak pulse
+  // stops this refill, so a dry line never runs the pump twice. Only the level sensor locks
+  // the pump or asks for a tank refill.
   static constexpr float minFlowFraction = 0.3f;
-  static constexpr unsigned maxWeakPulses = 2;
   // The node reports weight every 500 ms, so the pump keeps running for up to one sample
   // after the cup is full. Stop early by the water that one interval delivers.
   static constexpr uint32_t weightSampleIntervalMs = 500;
@@ -109,11 +108,7 @@ public:
       } else if (pulsesStarted >= settings.maxRefillPulses) {
         recordRefill(HydrationRefillKind::PulseLimit, now);
       } else if (grams - pulseStartWeightG > minimumPulseGainG()) {
-        weakPulses = 0;
         startPulse(now);
-        return false;
-      } else if (++weakPulses < maxWeakPulses) {
-        startPulse(now);  // Maybe air in the line: give it one more pulse.
         return false;
       } else {
         recordRefill(settings.pumpFlowMlPerSecond > 0 ? HydrationRefillKind::LowFlow
@@ -214,7 +209,6 @@ public:
     pumpTargetMl = scheduledTargetMl;
     if (reachedTarget()) return false;
     pulsesStarted = 0;
-    weakPulses = 0;
     startPulse(now);
     return refilling();
   }
@@ -242,7 +236,6 @@ public:
     pumpTargetMl = settings.maxWaterMl;
     if (!refilling()) {
       pulsesStarted = 0;
-      weakPulses = 0;
       startPulse(now);
     } else if (pumpOn()) {
       pulseDurationMs = durationForPulse(pulseStartWeightG);
@@ -384,7 +377,6 @@ private:
   unsigned stableSamples = 0;
   unsigned absentSamples = 0;
   unsigned pulsesStarted = 0;
-  unsigned weakPulses = 0;
   bool haveSample = false;
   bool handledFirstPlacement = false;
   bool havePrevious = false;
