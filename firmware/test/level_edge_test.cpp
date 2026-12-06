@@ -11,9 +11,13 @@ int main() {
   assert(!debouncer.poll(1000, true, level));
 
   // A real rise is reported only after the pin has been quiet for 50 ms.
+  assert(!debouncer.hasPendingEdge());
   debouncer.onEdge(1000);
+  assert(debouncer.hasPendingEdge());
+  assert(!debouncer.poll(999, true, level));  // The ISR ran after loop() captured its time.
   assert(!debouncer.poll(1020, true, level));
   assert(debouncer.poll(1050, true, level) && level);
+  assert(!debouncer.hasPendingEdge());
   assert(!debouncer.poll(1100, true, level));  // Reported once.
 
   // A bouncing probe: edges keep restarting the settle time.

@@ -3,6 +3,11 @@
 #include "level_edge.h"
 #include "sensor_uart.h"
 
+#if USE_NODE_LIGHT_SLEEP
+#include <driver/gpio.h>
+#include <esp_sleep.h>
+#endif
+
 // On/off switches come from platformio.ini; a sensor left out defaults to on.
 #ifndef USE_SCALE
 #define USE_SCALE 1
@@ -42,6 +47,10 @@ namespace
   // Water-level edges raise an interrupt so a change is sent right away instead of
   // waiting for the next 500 ms sample.
   LevelEdgeDebouncer levelEdges(50);
+#if USE_NODE_LIGHT_SLEEP
+  bool gpioWakeReady = false;
+  portMUX_TYPE levelWakeMux = portMUX_INITIALIZER_UNLOCKED;
+#endif
 
   void IRAM_ATTR onLevelEdge()
   {
@@ -134,6 +143,62 @@ namespace
       sendReading(SensorKind::TdsVoltage, voltage);
   }
 #endif
+
+#if USE_NODE_LIGHT_SLEEP
+  uint32_t timeUntilSample(uint32_t now, uint32_t last, uint32_t interval)
+  {
+    const uint32_t elapsed = now - last;
+    return elapsed < interval ? interval - elapsed : 0;
+  }
+
+  bool sleepUntilNextSample(bool levelWet)
+  {
+#if USE_LEVEL
+    if (!gpioWakeReady || levelEdges.hasPendingEdge())
+      return false;
+#endif
+
+    // Finish the sensor UART frame before the ESP suspends the transmitter.
+    Serial1.flush();
+    Serial.flush();
+    const uint32_t now = millis();
+    uint32_t idleMs = timeUntilSample(now, lastSensorSampleAt, sensorSampleIntervalMs);
+#if USE_TDS
+    idleMs = min(idleMs, timeUntilSample(now, lastTdsSampleAt, tdsSampleIntervalMs));
+    idleMs = min(idleMs, timeUntilSample(now, lastTdsReportAt, tdsReportIntervalMs));
+#endif
+    // Leave 1 ms for the fractional part of millis() and skip short idle windows.
+    if (idleMs < 4 || esp_sleep_enable_timer_wakeup((idleMs - 1) * 1000ULL) != ESP_OK)
+      return false;
+
+#if USE_LEVEL
+    constexpr auto levelPin = static_cast<gpio_num_t>(LEVEL_PIN);
+    const bool pinWasHigh = levelWet == (LEVEL_WET_STATE == HIGH);
+    const auto wakeLevel = pinWasHigh ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL;
+
+    // Wake uses the same GPIO interrupt type register as CHANGE on the ESP32-S3.
+    // Pause the ISR while the wake level is armed, then restore it on every path.
+    gpio_intr_disable(levelPin);
+    const bool canSleep = !levelEdges.hasPendingEdge() && readLevelWet() == levelWet &&
+                          gpio_wakeup_enable(levelPin, wakeLevel) == ESP_OK;
+#else
+    const bool canSleep = true;
+#endif
+    const bool slept = canSleep && esp_light_sleep_start() == ESP_OK;
+#if USE_LEVEL
+    gpio_wakeup_disable(levelPin);
+    gpio_set_intr_type(levelPin, GPIO_INTR_ANYEDGE);
+    // Hand the pin back to the ISR without leaving a gap after the final read.
+    portENTER_CRITICAL(&levelWakeMux);
+    gpio_intr_enable(levelPin);
+    // A transition during sleep (or entry) may not have reached the ISR.
+    if (readLevelWet() != levelWet || (slept && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO))
+      levelEdges.onEdge(millis());
+    portEXIT_CRITICAL(&levelWakeMux);
+#endif
+    return slept;
+  }
+#endif
 } // namespace
 
 void setup()
@@ -166,6 +231,10 @@ void setup()
   pinMode(LEVEL_PIN, INPUT_PULLDOWN);
   levelEdges.reset(readLevelWet());
   attachInterrupt(digitalPinToInterrupt(LEVEL_PIN), onLevelEdge, CHANGE);
+#if USE_NODE_LIGHT_SLEEP
+  gpioWakeReady = esp_sleep_enable_gpio_wakeup() == ESP_OK;
+  Serial.println(gpioWakeReady ? "Node light sleep enabled" : "Node light sleep disabled: GPIO wake unavailable");
+#endif
 #else
   Serial.println("Water level off (USE_LEVEL=0)");
 #endif
@@ -186,9 +255,11 @@ void loop()
   updateTds(now);
 #endif
 
+  bool levelWet = false;
 #if USE_LEVEL
   bool levelChanged = false;
-  if (levelEdges.poll(now, readLevelWet(), levelChanged))
+  levelWet = readLevelWet();
+  if (levelEdges.poll(now, levelWet, levelChanged))
   {
     Serial.printf("water_level_edge=%s\n", levelChanged ? "wet" : "dry");
     sendReading(SensorKind::WaterLevel, levelChanged ? 1.0f : 0.0f);
@@ -197,6 +268,10 @@ void loop()
 
   if (now - lastSensorSampleAt < sensorSampleIntervalMs)
   {
+#if USE_NODE_LIGHT_SLEEP
+    if (sleepUntilNextSample(levelWet))
+      return;
+#endif
     delay(1);
     return;
   }
