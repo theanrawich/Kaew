@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 class TestFlash : public SensorQueueStorage {
@@ -278,6 +279,50 @@ void carriesNodeIdsInUartFrames() {
   }
 }
 
+void retriesLostAcksWithoutProcessingDuplicateReadings() {
+  SensorUartReader gateway;
+  SensorUartReader node;
+  SensorUartDedup received;
+  SensorUartDelivery pending;
+  uint8_t id = 0;
+  uint32_t sequence = 0;
+  SensorKind kind{};
+  float value = 0;
+  for (char c : std::string("K3,7,4294967295,L,0\n")) {
+    if (gateway.push(c, id, kind, value, sequence)) {
+      assert(id == 7 && sequence == UINT32_MAX && kind == SensorKind::WaterLevel && value == 0);
+    }
+  }
+  assert(sequence == UINT32_MAX);
+  assert(received.accept(id, kind, sequence));
+  assert(!received.accept(id, kind, sequence));
+  assert(received.accept(8, kind, sequence));
+  assert(received.accept(id, SensorKind::Weight, sequence));
+
+  pending.start(UINT32_MAX, 0, UINT32_MAX - 10);
+  assert(pending.transmitDue(UINT32_MAX - 10));
+  assert(!pending.transmitDue(13));
+  assert(pending.transmitDue(14));
+  for (char c : std::string("A3,7,4294967296\nA3,8,4294967295\nA3,7,4294967294\n")) {
+    if (node.pushAck(c, 7, sequence)) pending.acknowledge(sequence);
+  }
+  assert(pending.pending());
+  for (char c : std::string("A3,7,4294967295\r\n")) {
+    if (node.pushAck(c, 7, sequence)) pending.acknowledge(sequence);
+  }
+  assert(!pending.pending());
+
+  pending.start(1, 0, 100);
+  assert(pending.transmitDue(100));
+  pending.start(2, 1, 110);
+  pending.acknowledge(1);
+  assert(pending.sequence == 2 && pending.value == 1);
+  assert(pending.transmitDue(110));
+  assert(pending.transmitDue(135));
+  assert(pending.transmitDue(160));
+  assert(!pending.transmitDue(185) && !pending.pending());
+}
+
 void keepsNodeIdsInTheFlashQueueAndReadsOldRecordsAsGateway() {
   TestFlash flash(2);
   SensorQueue queue(flash);
@@ -296,6 +341,7 @@ void keepsNodeIdsInTheFlashQueueAndReadsOldRecordsAsGateway() {
 
 int main() {
   carriesNodeIdsInUartFrames();
+  retriesLostAcksWithoutProcessingDuplicateReadings();
   keepsNodeIdsInTheFlashQueueAndReadsOldRecordsAsGateway();
   replaysOnlyUnacknowledgedReadingsAfterRestart();
   flashEraseStartsANewSequenceButRestartKeepsPendingIds();

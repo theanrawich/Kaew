@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <HX711.h>
+#include <esp_system.h>
 #include "level_edge.h"
 #include "sensor_uart.h"
 
@@ -22,11 +23,45 @@
 namespace
 {
 
-  // Every frame carries this node's ID (NODE_ID in platformio.ini) so the gateway and the
-  // cloud can tell several nodes apart.
+  SensorUartReader ackInput;
+  SensorUartDelivery outgoing[sensorUartKindCount];
+  uint32_t nextSequence;
+
   void sendReading(SensorKind sensor, float value)
   {
-    Serial1.printf(sensorUartFormat, static_cast<unsigned>(sensorNodeId), static_cast<int>(sensor), value);
+    if (++nextSequence == 0)
+      ++nextSequence;
+    outgoing[sensorUartKindIndex(sensor)].start(nextSequence, value, millis());
+  }
+
+  void serviceSensorUart()
+  {
+    for (int i = 0; i < 128 && Serial1.available(); ++i)
+    {
+      uint32_t sequence;
+      if (ackInput.pushAck(static_cast<char>(Serial1.read()), sensorNodeId, sequence))
+      {
+        for (auto& reading : outgoing)
+          reading.acknowledge(sequence);
+      }
+    }
+
+    const uint32_t now = millis();
+    for (size_t i = 0; i < sensorUartKindCount; ++i)
+    {
+      auto& reading = outgoing[i];
+      const uint32_t sequence = reading.sequence;
+      if (reading.transmitDue(now))
+      {
+        Serial1.printf(sensorUartReliableFormat, static_cast<unsigned>(sensorNodeId),
+                       static_cast<unsigned long>(sequence), static_cast<int>(sensorUartKinds[i]),
+                       reading.value);
+      }
+      else if (sequence && !reading.pending())
+      {
+        Serial.printf("Sensor UART ACK timeout: seq=%lu\n", static_cast<unsigned long>(sequence));
+      }
+    }
   }
 
   constexpr uint32_t sensorSampleIntervalMs = 500;
@@ -153,6 +188,10 @@ namespace
 
   bool sleepUntilNextSample(bool levelWet)
   {
+    // Keep the UART awake while waiting for an ACK or the next retry.
+    for (const auto& reading : outgoing)
+      if (reading.pending())
+        return false;
 #if USE_LEVEL
     if (!gpioWakeReady || levelEdges.hasPendingEdge())
       return false;
@@ -204,7 +243,9 @@ namespace
 void setup()
 {
   Serial.begin(115200);
-  Serial1.begin(sensorUartBaud, SERIAL_8N1, -1, sensorNodeTxPin);
+  Serial1.begin(sensorUartBaud, SERIAL_8N1, UART_RX_PIN, UART_TX_PIN);
+  // Avoid reusing IDs if the Node reboots while the Gateway still has its previous ID.
+  nextSequence = esp_random();
 #if USE_SCALE
   scale.begin(HX711_DT_PIN, HX711_SCK_PIN);
   Serial.println("Keep the scale unloaded for tare");
@@ -239,7 +280,7 @@ void setup()
   Serial.println("Water level off (USE_LEVEL=0)");
 #endif
 
-  Serial.printf("Sensor UART TX on GPIO %d\n", sensorNodeTxPin);
+  Serial.printf("Sensor UART TX on GPIO %d, ACK RX on GPIO %d\n", UART_TX_PIN, UART_RX_PIN);
   const uint32_t now = millis();
 #if USE_TDS
   lastTdsSampleAt = now;
@@ -250,6 +291,7 @@ void setup()
 
 void loop()
 {
+  serviceSensorUart();
   const uint32_t now = millis();
 #if USE_TDS
   updateTds(now);

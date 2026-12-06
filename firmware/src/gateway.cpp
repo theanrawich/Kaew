@@ -114,6 +114,7 @@ QueuePartition queuePartition;
 SensorQueue outbox(queuePartition);
 SemaphoreHandle_t queueMutex = nullptr;
 SensorUartReader nodeInput;
+SensorUartDedup receivedReadings;
 DrinkReminder reminder(COUNTDOWN_SEC * 1000UL, CUP_WEIGHT_G, CUP_TOLERANCE_G);
 constexpr HydrationSettings hydrationSettings{
     CUP_WEIGHT_G, HYDRATION_MAX_WATER_ML, CUP_TOLERANCE_G,
@@ -485,7 +486,19 @@ void readNodeUart() {
     uint8_t nodeId;
     SensorKind sensor;
     float value;
-    if (nodeInput.push(static_cast<char>(Serial1.read()), nodeId, sensor, value)) {
+    uint32_t sequence;
+    if (nodeInput.push(static_cast<char>(Serial1.read()), nodeId, sensor, value, sequence)) {
+      const bool firstDelivery = receivedReadings.accept(nodeId, sensor, sequence);
+      if (sequence) {
+        char ack[24];
+        const int length = snprintf(ack, sizeof(ack), sensorUartAckFormat, static_cast<unsigned>(nodeId),
+                                    static_cast<unsigned long>(sequence));
+        // ACK duplicates too. Let the node retry if the TX FIFO has no room.
+        if (Serial1.availableForWrite() >= length) {
+          Serial1.write(reinterpret_cast<const uint8_t*>(ack), length);
+        }
+      }
+      if (!firstDelivery) continue;
       if (sensor == SensorKind::TdsVoltage) {
         handleTdsVoltage(value, nodeId);
         continue;
@@ -667,8 +680,8 @@ void setup() {
   }
 #endif
   Serial1.setRxBufferSize(2048);
-  Serial1.begin(sensorUartBaud, SERIAL_8N1, gatewayRxPin, -1);
-  gatewayLog("Node UART", "RX on GPIO %d", gatewayRxPin);
+  Serial1.begin(sensorUartBaud, SERIAL_8N1, UART_RX_PIN, UART_TX_PIN);
+  gatewayLog("Node UART", "RX on GPIO %d, ACK TX on GPIO %d", UART_RX_PIN, UART_TX_PIN);
 #if USE_TEMP
   temperature.begin();
   temperature.setWaitForConversion(false);
