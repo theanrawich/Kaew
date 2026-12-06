@@ -623,6 +623,45 @@ hydrationDailyForm.addEventListener('submit', async (event) => {
   }
 });
 
+const autoRefillToggle = $('auto-refill-toggle');
+const autoRefillStatus = $('auto-refill-status');
+let autoRefillEnabled;
+
+function renderAutoRefill(enabled) {
+  autoRefillEnabled = enabled;
+  autoRefillToggle.setAttribute('aria-checked', String(enabled));
+  autoRefillToggle.disabled = false;
+  autoRefillStatus.textContent = enabled ? 'เปิดอยู่ · Kaew จะเติมน้ำให้เองเมื่อถึงเวลา' : 'ปิดอยู่ · Kaew จะเตือนให้ดื่ม แต่ไม่เติมน้ำให้เอง';
+}
+
+async function loadAutoRefill() {
+  try {
+    const response = await fetch('/api/hydration/auto-refill', { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('Auto refill unavailable');
+    renderAutoRefill((await response.json()).enabled);
+  } catch {
+    autoRefillStatus.textContent = 'โหลดสถานะการเติมน้ำอัตโนมัติไม่สำเร็จ';
+  }
+}
+
+autoRefillToggle.addEventListener('click', async () => {
+  autoRefillToggle.disabled = true;
+  autoRefillStatus.textContent = 'กำลังบันทึก…';
+  try {
+    const response = await fetch('/api/hydration/auto-refill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !autoRefillEnabled }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error('Save failed');
+    renderAutoRefill((await response.json()).enabled);
+  } catch {
+    renderAutoRefill(autoRefillEnabled);
+    autoRefillStatus.textContent = 'บันทึกไม่สำเร็จ';
+  }
+});
+
 let currentView = 'dashboard';
 setInterval(() => {
   if (currentView === 'actuator' && !document.hidden) loadHydrationLog();
@@ -639,6 +678,7 @@ function navigate(view) {
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === nextView));
   syncVoicePolling(nextView === 'voice');
   if (nextView === 'dashboard' || nextView === 'body-data') loadHydrationDaily();
+  if (nextView === 'body-data') loadAutoRefill();
   if (nextView === 'sensor') openSensorHistory();
   if (nextView === 'actuator') loadHydrationLog();
   if (nextView === 'body-data' && !bodyDataLoaded && !bodyDataBusy) loadBodyData();

@@ -178,6 +178,17 @@
     <!-- Body data -->
     <section class="page body-data-page hidden" id="body-data-view">
       <div class="heading"><div><div class="eyebrow">My goals</div><h1>เป้าหมายของฉัน<span>.</span></h1><p>ข้อมูลร่างกายและเป้าดื่มน้ำที่ Kaew ใช้ดูแลคุณ</p></div><div class="voice-live"><i aria-hidden="true"></i><span>บันทึกในบัญชี Kaew</span></div></div>
+      <section class="panel auto-refill" aria-labelledby="auto-refill-title">
+        <div class="auto-refill-row">
+          <span class="auto-refill-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5Z"/><path d="M12 11v5M9.5 13.5h5"/></svg></span>
+          <div class="auto-refill-copy">
+            <h3 id="auto-refill-title">เติมน้ำอัตโนมัติ</h3>
+            <p id="auto-refill-status" role="status">กำลังโหลด…</p>
+          </div>
+          <button type="button" id="auto-refill-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="auto-refill-title" aria-describedby="auto-refill-note" disabled><span class="switch-thumb" aria-hidden="true"></span></button>
+        </div>
+        <p class="auto-refill-note" id="auto-refill-note">ปิดแล้ว Kaew ยังเตือนให้ดื่มน้ำตามปกติ และยังสั่งเติมน้ำด้วยเสียงได้ · ระบบจะกลับมาเปิดเองเมื่อเซิร์ฟเวอร์รีสตาร์ท</p>
+      </section>
       <section class="panel goal-panel" id="goal-settings" aria-labelledby="goal-settings-title">
         <div class="panel-heading"><div><h3 id="goal-settings-title">เป้าดื่มน้ำและการเตือน</h3><p>Kaew จะเตือนให้ดื่มน้ำในช่วงเวลาที่คุณกำหนด</p></div></div>
         <form id="hydration-daily-form" class="hydration-daily-form" hidden>

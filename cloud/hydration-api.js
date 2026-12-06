@@ -17,7 +17,7 @@ function savedReminderRange(progress) {
 
 export function createHydrationApi({
   token, profileUserId, supabaseUrl, supabaseKey, authorizeDevice, readBody, send,
-  request = fetch, recordDecision, dailyProgress,
+  request = fetch, recordDecision, dailyProgress, autoRefillEnabled = () => true,
 }) {
   async function loadProfile() {
     if (!supabaseKey || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(profileUserId ?? '')) return null;
@@ -122,11 +122,13 @@ export function createHydrationApi({
         return fail(502, 'Invalid Typhoon decision');
       }
       // The user's range is a hard limit; keep the AI's refill target even if its timing drifts outside it.
+      // With automatic refill switched off the reminder still applies, but a target of 0 adds no water.
+      const refillAllowed = autoRefillEnabled();
       const decision = {
         remind_in_minutes: clamp(value.remind_in_minutes, range.min, range.max),
-        target_water_ml: value.target_water_ml,
+        target_water_ml: refillAllowed ? value.target_water_ml : 0,
       };
-      record(200, decision);
+      record(200, refillAllowed ? decision : { ...decision, ai_target_water_ml: value.target_water_ml });
       return send(res, 200, {
         eventId, ...decision,
         // Only a range read from storage updates the Gateway's offline fallback.

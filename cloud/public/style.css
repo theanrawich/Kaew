@@ -564,7 +564,21 @@ tbody tr:hover td { background: var(--surface-2); }
 .goal-panel .hydration-daily-form { margin-top: 18px; padding-top: 0; border-top: 0; }
 .goal-panel .hydration-daily-form .body-data-field { flex: 1 1 160px; max-width: none; }
 .goal-panel .hydration-daily-form .primary { min-height: 46px; min-width: 120px; }
-.body-data-panel { margin-top: 20px; }
+.body-data-panel, .goal-panel { margin-top: 20px; }
+.auto-refill-row { display: flex; align-items: center; gap: 14px; }
+.auto-refill-icon { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 13px; background: var(--water-soft); color: var(--water); }
+.auto-refill-icon svg { width: 24px; height: 24px; }
+.auto-refill-copy { flex: 1; min-width: 0; }
+.auto-refill-copy h3 { font-size: 17px; font-weight: 600; }
+.auto-refill-copy p { margin-top: 2px; font-size: 14px; color: var(--muted); }
+.auto-refill:has([aria-checked=true]) .auto-refill-copy p { color: var(--success); }
+.auto-refill-note { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.6; color: var(--muted); }
+.switch { position: relative; flex: none; width: 56px; height: 32px; padding: 0; border: 0; border-radius: 999px; background: var(--line-strong); cursor: pointer; transition: background .2s; }
+.switch-thumb { position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0003; transition: transform .2s; }
+.switch[aria-checked=true] { background: var(--accent); }
+.switch[aria-checked=true] .switch-thumb { transform: translateX(24px); }
+.switch:disabled { opacity: .55; cursor: wait; }
+.switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .body-data-panel .body-data-form { margin-top: 18px; }
 .system-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; margin-bottom: 20px; }
 .device-status { display: grid; gap: 8px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
