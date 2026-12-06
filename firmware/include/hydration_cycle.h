@@ -26,7 +26,7 @@ struct HydrationEvent {
 
 enum class HydrationRefillKind : uint8_t {
   None, PulseStarted, PulseEnded, TargetReached, CupRemoved, ScaleStale,
-  ScaleUnstable, NoWeightGain, PulseLimit, TankEmpty,
+  ScaleUnstable, NoWeightGain, PulseLimit, TankEmpty, LowFlow,
 };
 
 struct HydrationRefillReport {
@@ -44,6 +44,11 @@ public:
   static constexpr uint32_t responseWindowMs = 15000;
   // The node reports the tank level about every 500 ms; older data counts as dry.
   static constexpr uint32_t maxTankLevelAgeMs = 3000;
+  // A pulse should deliver at least this share of the calibrated flow. The flow varies
+  // (air in the line, priming), so one weak pulse only earns a retry; a second weak pulse
+  // in a row stops this refill. Only the level sensor locks the pump or asks for a tank refill.
+  static constexpr float minFlowFraction = 0.3f;
+  static constexpr unsigned maxWeakPulses = 2;
   // Matches the reminder range the website may set; the cloud keeps the AI inside the user's choice.
   static constexpr unsigned minReminderMinutes = 5;
   static constexpr unsigned maxReminderMinutes = 180;
@@ -96,11 +101,16 @@ public:
         recordRefill(HydrationRefillKind::TargetReached, now);
       } else if (pulsesStarted >= settings.maxRefillPulses) {
         recordRefill(HydrationRefillKind::PulseLimit, now);
-      } else if (grams - pulseStartWeightG > settings.stableChangeG) {
+      } else if (grams - pulseStartWeightG > minimumPulseGainG()) {
+        weakPulses = 0;
         startPulse(now);
         return false;
+      } else if (++weakPulses < maxWeakPulses) {
+        startPulse(now);  // Maybe air in the line: give it one more pulse.
+        return false;
       } else {
-        recordRefill(HydrationRefillKind::NoWeightGain, now);
+        recordRefill(settings.pumpFlowMlPerSecond > 0 ? HydrationRefillKind::LowFlow
+                                                      : HydrationRefillKind::NoWeightGain, now);
       }
       refillPhase = RefillPhase::Idle;
     }
@@ -136,8 +146,8 @@ public:
     return true;
   }
 
-  // Tank level from the reservoir's water-level sensor. Until the first report the
-  // tank is unknown and only the weight checks guard the pump (sensor switched off).
+  // Tank level from the reservoir's water-level sensor. The pump stays locked until
+  // the first report arrives.
   void onTankLevel(bool wet, uint32_t now) {
     haveTankLevel = true;
     tankWet = wet;
@@ -145,9 +155,9 @@ public:
     if (!wet && refilling()) stopForEmptyTank(now);
   }
 
-  // True when the last tank report says dry, or it is too old to trust.
+  // True when no tank report has arrived, the last one says dry, or it is too old to trust.
   bool tankEmpty(uint32_t now) const {
-    return haveTankLevel && (!tankWet || now - tankLevelAt > maxTankLevelAgeMs);
+    return !haveTankLevel || !tankWet || now - tankLevelAt > maxTankLevelAgeMs;
   }
 
   // fallback is the offline reminder the cloud derived from the user's range; 0 keeps the current one.
@@ -194,6 +204,7 @@ public:
     pumpTargetMl = settings.maxWaterMl;
     if (!refilling()) {
       pulsesStarted = 0;
+      weakPulses = 0;
       startPulse(now);
     } else if (pumpOn()) {
       pulseDurationMs = durationForPulse(pulseStartWeightG);
@@ -208,6 +219,11 @@ private:
   // One gram of water is approximately one milliliter.
   float waterMl() const { return std::fmax(0.0f, weightG - settings.cupWeightG); }
   bool reachedTarget() const { return waterMl() >= pumpTargetMl; }
+
+  float minimumPulseGainG() const {
+    const float expectedMl = pulseDurationMs * settings.pumpFlowMlPerSecond / 1000.0f;
+    return std::fmax(settings.stableChangeG, minFlowFraction * expectedMl);
+  }
 
   void recordRefill(HydrationRefillKind kind, uint32_t now) {
     refillReport = {kind, pulsesStarted, weightG, pulseStartWeightG, pumpTargetMl, now - sampledAt};
@@ -285,6 +301,7 @@ private:
         weightG >= settings.cupWeightG - settings.presenceToleranceG && waterMl() < targetMl) {
       pumpTargetMl = targetMl;
       pulsesStarted = 0;
+      weakPulses = 0;
       startPulse(now);
     }
     return minutes;
@@ -307,6 +324,7 @@ private:
   unsigned stableSamples = 0;
   unsigned absentSamples = 0;
   unsigned pulsesStarted = 0;
+  unsigned weakPulses = 0;
   bool haveSample = false;
   bool handledFirstPlacement = false;
   bool havePrevious = false;
