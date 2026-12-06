@@ -104,7 +104,8 @@ export function createHydrationApi({
       const response = await request(endpoint, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(profile ? 10000 : 12000),
+        // Leave room in the Gateway's 30 s window for profile lookup and the response.
+        signal: AbortSignal.timeout(profile ? 25000 : 27000),
         body: JSON.stringify({
           model,
           temperature: 0.1,

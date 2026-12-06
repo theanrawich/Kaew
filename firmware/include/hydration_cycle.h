@@ -42,7 +42,7 @@ struct HydrationRefillReport {
 // Owned by the Gateway loop. All times are monotonic and use unsigned elapsed time.
 class HydrationCycle {
 public:
-  static constexpr uint32_t responseWindowMs = 15000;
+  static constexpr uint32_t responseWindowMs = 30000;
   // The node reports the tank level about every 500 ms; older data counts as dry.
   static constexpr uint32_t maxTankLevelAgeMs = 3000;
   // A pulse should deliver at least this share of the calibrated flow. The first weak pulse
