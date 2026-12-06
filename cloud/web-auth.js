@@ -48,7 +48,7 @@ export function redirectToLogin(res, next) {
 function renderLogin(res, status, next, message = '') {
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   });
   res.end(loginPage.replace('{{next}}', next).replace('{{message}}', message));
 }

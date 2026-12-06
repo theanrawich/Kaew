@@ -625,7 +625,7 @@ function navigate(view) {
   if (currentView === 'actuator' && nextView !== 'actuator') releaseWater();
   currentView = nextView;
   for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data']) $(`${page}-view`).classList.toggle('hidden', nextView !== page);
-  $('crumb').textContent = nextView === 'tts' ? 'Text To Speech' : nextView === 'management' ? 'Data Management' : nextView === 'body-data' ? 'น้ำหนัก / ส่วนสูง' : nextView[0].toUpperCase() + nextView.slice(1);
+  $('crumb').textContent = document.querySelector(`.nav-link[data-view="${nextView}"] .nav-text-long`)?.textContent || 'Dashboard';
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === nextView));
   syncVoicePolling(nextView === 'voice');
   if (nextView === 'dashboard') loadHydrationDaily();
