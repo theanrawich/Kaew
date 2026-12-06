@@ -3,6 +3,9 @@
 // Initialize the relay in its inactive state and start the safety and cloud tasks.
 void beginActuatorControl();
 
+// The website's automatic refill switch, as last reported by the cloud (on by default).
+bool automaticRefillEnabled();
+
 // Share the physical relay with the calibrated hydration cycle.
 bool reserveRelayForVoiceRefill();
 void setHydrationRelay(bool on, bool keepVoiceReservation);

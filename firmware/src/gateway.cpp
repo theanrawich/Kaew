@@ -263,7 +263,8 @@ void updateHydration() {
     reminder.setCycleMinutes(minutes);
     gatewayLog("Hydration", "fallback: %u min, automatic refill skipped", static_cast<unsigned>(minutes));
   }
-  if (hydration.scheduledRefill() && reminder.state() != ReminderState::Idle &&
+  // The switch is checked only when the refill is due, so turning it back on still refills this reminder.
+  if (hydration.scheduledRefill() && automaticRefillEnabled() && reminder.state() != ReminderState::Idle &&
       reminder.remainingMs(now) <= HydrationCycle::refillLeadMs && hydration.startScheduledRefill(now)) {
     gatewayLog("Hydration", "refill %u s before the reminder",
                static_cast<unsigned>(HydrationCycle::refillLeadMs / 1000));

@@ -122,13 +122,13 @@ export function createHydrationApi({
         return fail(502, 'Invalid Typhoon decision');
       }
       // The user's range is a hard limit; keep the AI's refill target even if its timing drifts outside it.
-      // With automatic refill switched off the reminder still applies, but a target of 0 adds no water.
-      const refillAllowed = autoRefillEnabled();
+      // The Gateway schedules the refill and runs it only if automatic refill is on when it is due,
+      // so the target is sent even while the switch is off.
       const decision = {
         remind_in_minutes: clamp(value.remind_in_minutes, range.min, range.max),
-        target_water_ml: refillAllowed ? value.target_water_ml : 0,
+        target_water_ml: value.target_water_ml,
       };
-      record(200, refillAllowed ? decision : { ...decision, ai_target_water_ml: value.target_water_ml });
+      record(200, { ...decision, auto_refill: autoRefillEnabled() });
       return send(res, 200, {
         eventId, ...decision,
         // Only a range read from storage updates the Gateway's offline fallback.

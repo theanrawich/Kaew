@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoRefill } from './auto-refill.js';
 
-function fixture() {
+function fixture(onChange) {
   return createAutoRefill({
+    onChange,
     readBody: async req => {
       if (req.tooLarge) throw new RangeError('too large');
       return Buffer.from(req.body ?? '');
@@ -30,4 +31,14 @@ test('rejects bad input without changing the setting', async () => {
   }
   assert.equal((await autoRefill.handle({ method: 'POST', tooLarge: true })).status, 413);
   assert.equal(autoRefill.enabled(), true);
+});
+
+test('reports only real changes, so the Gateway is woken when the switch flips', async () => {
+  const changes = [];
+  const autoRefill = fixture(enabled => changes.push(enabled));
+  await autoRefill.handle({ method: 'POST', body: '{"enabled":true}' });
+  await autoRefill.handle({ method: 'POST', body: '{"enabled":false}' });
+  await autoRefill.handle({ method: 'POST', body: '{"enabled":false}' });
+  await autoRefill.handle({ method: 'POST', body: '{"enabled":true}' });
+  assert.deepEqual(changes, [false, true]);
 });

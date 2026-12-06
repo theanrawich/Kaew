@@ -38,6 +38,9 @@ constexpr uint32_t maxManualLeaseMs = 2500;
 constexpr uint32_t manualPourPermitMs = 300;
 uint32_t manualPourPermittedUntilMs = 0;
 bool manualPourBlocked = false;  // A manual request was refused or stopped; logged by the safety task.
+// The website's automatic refill switch, pushed with every lease poll. On until the cloud says
+// otherwise, matching the cloud's default; an unreachable cloud keeps the last known value.
+volatile bool cloudAutoRefill = true;
 
 bool manualPourPermittedLocked() {
   return static_cast<int32_t>(manualPourPermittedUntilMs - millis()) > 0;
@@ -163,6 +166,20 @@ bool cloudTimeReady() {
 WiFiClientSecure leaseClient;
 HTTPClient leaseRequest;
 String knownLeaseState = "idle";
+const char* leaseHeaders[] = {"X-Kaew-Auto-Refill"};
+
+// Reads the switch and returns the suffix the cloud adds to its state key while it is off.
+const char* readAutoRefill() {
+  const String value = leaseRequest.header("X-Kaew-Auto-Refill");
+  if (value == "0" || value == "1") {
+    const bool enabled = value == "1";
+    if (enabled != cloudAutoRefill) {
+      gatewayLog("Hydration", "automatic refill %s", enabled ? "on" : "off");
+      cloudAutoRefill = enabled;
+    }
+  }
+  return cloudAutoRefill ? "" : "~off";
+}
 int lastLeaseStatus = 0;  // HTTP status of the last poll; -1 means the connection failed.
 
 void dropLeaseConnection() {
@@ -177,11 +194,13 @@ bool pollManualLease() {
   if (!leaseRequest.begin(leaseClient, url)) return false;
 
   leaseRequest.addHeader("Authorization", String("Bearer ") + deviceToken);
+  leaseRequest.collectHeaders(leaseHeaders, 1);
   const int status = leaseRequest.GET();
   lastLeaseStatus = status;
   if (status == 204) {
+    const char* suffix = readAutoRefill();
     leaseRequest.end();
-    knownLeaseState = "idle";
+    knownLeaseState = String("idle") + suffix;
     applyManualLease(0);
     return true;
   }
@@ -190,6 +209,7 @@ bool pollManualLease() {
     return false;
   }
 
+  const char* suffix = readAutoRefill();
   const String responseBody = leaseRequest.getString();
   leaseRequest.end();
 
@@ -207,7 +227,7 @@ bool pollManualLease() {
   if (expiresAtMs <= 0) return false;
   char expiresText[24];
   snprintf(expiresText, sizeof(expiresText), "%lld", static_cast<long long>(expiresAtMs));
-  knownLeaseState = String(document["id"].as<const char*>()) + "@" + expiresText;
+  knownLeaseState = String(document["id"].as<const char*>()) + "@" + expiresText + suffix;
   applyManualLease(expiresAtMs);
   return true;
 }
@@ -274,6 +294,8 @@ void beginActuatorControl() {
   gatewayLog("Actuator", "relay disabled (USE_RELAY=0)");
 #endif
 }
+
+bool automaticRefillEnabled() { return cloudAutoRefill; }
 
 bool reserveRelayForVoiceRefill() {
 #if USE_RELAY

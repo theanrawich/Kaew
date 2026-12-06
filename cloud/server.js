@@ -70,8 +70,10 @@ function activeActuatorRun(now = Date.now()) {
   return actuatorRun?.confirmed && actuatorRun.expiresAt > now ? actuatorRun : null;
 }
 
+// The Gateway's known state also covers the automatic refill switch, so a long-poll wakes
+// when it flips. "~off" is only appended while it is off, so the usual key is unchanged.
 function actuatorStateKey(run) {
-  return run ? `${run.id}@${run.expiresAt}` : 'idle';
+  return (run ? `${run.id}@${run.expiresAt}` : 'idle') + (autoRefill.enabled() ? '' : '~off');
 }
 
 function notifyActuatorWaiters() {
@@ -80,6 +82,7 @@ function notifyActuatorWaiters() {
 
 function sendActuatorLease(res) {
   const run = activeActuatorRun();
+  res.setHeader('X-Kaew-Auto-Refill', autoRefill.enabled() ? '1' : '0');
   if (!run) {
     res.writeHead(204);
     return res.end();
@@ -203,7 +206,7 @@ const hydrationDaily = createHydrationDaily({
   send,
   readBody,
 });
-const autoRefill = createAutoRefill({ send, readBody });
+const autoRefill = createAutoRefill({ send, readBody, onChange: notifyActuatorWaiters });
 const receiveHydrationEvent = createHydrationApi({
   autoRefillEnabled: autoRefill.enabled,
   token: process.env.TYPHOON_API_KEY?.trim(),

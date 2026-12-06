@@ -1,5 +1,5 @@
 // Bounds the website may set for the AI's next-reminder choice. The Gateway enforces the same.
-export const reminderLimits = { min: 5, max: 180 };
+export const reminderLimits = { min: 1, max: 180 };
 export const defaultReminderRange = { min: 15, max: 90 };
 
 export function reminderMinutes(value) {

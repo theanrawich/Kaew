@@ -72,13 +72,13 @@ test('daily hydration tracks only the paired account, with an idempotent Bangkok
   assert.equal(initial.reminder_min_minutes, 15);
   assert.equal(initial.reminder_max_minutes, 90);
   const range = (reminder_min_minutes, reminder_max_minutes) => post({ reminder_min_minutes, reminder_max_minutes });
-  for (const [min, max] of [[4, 90], [15, 181], [60, 30], [15, undefined], [15.5, 90], ['15', 90]]) {
+  for (const [min, max] of [[0, 90], [15, 181], [60, 30], [15, undefined], [15.5, 90], ['15', 90]]) {
     assert.equal((await range(min, max)).status, 400, `${min}-${max}`);
   }
   assert.equal((await post({})).status, 400);
   const savedRange = (await range(30, 30)).body;
   assert.deepEqual([savedRange.reminder_min_minutes, savedRange.reminder_max_minutes, savedRange.goal_today_ml], [30, 30, null]);
-  assert.equal((await range(5, 180)).body.reminder_max_minutes, 180);
+  assert.equal((await range(1, 180)).body.reminder_min_minutes, 1);
   assert.equal((await get(api, other)).status, 403);
   assert.equal((await save(1200, other)).status, 403);
   for (const invalid of [0, 50001, 1000.5, '1200', null]) {
@@ -99,7 +99,7 @@ test('daily hydration tracks only the paired account, with an idempotent Bangkok
   await record('today', 150, after);
   assert.deepEqual(await get(createApi()), {
     status: 200, body: {
-      date: initial.date, total_today_ml: 125, goal_today_ml: 1200, reminder_min_minutes: 5, reminder_max_minutes: 180,
+      date: initial.date, total_today_ml: 125, goal_today_ml: 1200, reminder_min_minutes: 1, reminder_max_minutes: 180,
     },
   });
 

@@ -124,4 +124,24 @@ test('manual actuator requires a live hold and discards expired or released runs
   assert.equal((await command('renew', pulseId)).status, 409, 'a pulse cannot be renewed');
   assert.equal((await fetch(endpoint + '/next?since=' + pulseId + '@' + expiresAt, { headers: authorization })).status, 204);
   assert.equal((await next()).status, 204, 'an expired pulse cannot open the relay');
+
+  // The automatic refill switch rides on the lease poll and wakes a waiting Gateway.
+  const autoRefill = enabled => fetch(origin + '/api/hydration/auto-refill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie },
+    body: JSON.stringify({ enabled }),
+  });
+  assert.equal((await next()).headers.get('x-kaew-auto-refill'), '1');
+  const offSince = Date.now();
+  const offPoll = fetch(endpoint + '/next?since=idle', { headers: authorization });
+  await setTimeout(100);
+  assert.equal((await autoRefill(false)).status, 200);
+  const off = await offPoll;
+  assert.equal(off.status, 204);
+  assert.equal(off.headers.get('x-kaew-auto-refill'), '0');
+  assert.ok(Date.now() - offSince < 2000, 'switching off must wake the Gateway');
+  const onPoll = fetch(endpoint + '/next?since=idle~off', { headers: authorization });
+  await setTimeout(100);
+  assert.equal((await autoRefill(true)).status, 200);
+  assert.equal((await onPoll).headers.get('x-kaew-auto-refill'), '1');
 });

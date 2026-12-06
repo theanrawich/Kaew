@@ -124,14 +124,14 @@ test('records validated decision inputs and results without exposing upstream co
     assert.ok(duration_ms >= 0);
     return entry;
   }), [
-    { ...event, status: 200, remind_in_minutes: 25, target_water_ml: 150 },
+    { ...event, status: 200, remind_in_minutes: 25, target_water_ml: 150, auto_refill: true },
     { ...event, status: 502, error: 'Invalid Typhoon decision' },
     { ...event, status: 502, error: 'Typhoon request failed', upstream_status: 429 },
     { ...event, status: 504, error: 'Typhoon decision timed out' },
   ]);
 });
 
-test('keeps the reminder but adds no water while automatic refill is off', async () => {
+test('still sends the AI target while automatic refill is off, so the Gateway can refill if it is turned back on', async () => {
   const entries = [];
   const api = fixture(async () => completion('{"remind_in_minutes":25,"target_water_ml":150}'), {
     autoRefillEnabled: () => false,
@@ -140,9 +140,9 @@ test('keeps the reminder but adds no water while automatic refill is off', async
   const result = await api(event, {});
   assert.equal(result.status, 200);
   assert.equal(result.body.remind_in_minutes, 25);
-  assert.equal(result.body.target_water_ml, 0);
-  assert.equal(entries[0].target_water_ml, 0);
-  assert.equal(entries[0].ai_target_water_ml, 150);
+  assert.equal(result.body.target_water_ml, 150);
+  assert.equal(entries[0].target_water_ml, 150);
+  assert.equal(entries[0].auto_refill, false);
 });
 
 test('sends only the configured profile measurements to Typhoon and keeps them out of history', async () => {
