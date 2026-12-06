@@ -4,7 +4,7 @@
 #include <cassert>
 
 namespace {
-constexpr HydrationSettings settings{200, 250, 30, 4, 8, 1200, 4000};
+constexpr HydrationSettings settings{200, 250, 30, 4, 8, 1200, 4000, 5, 0};
 
 void stable(HydrationCycle& cycle, float grams, uint32_t start) {
   for (uint32_t t = start; t <= start + 1000; t += 500) {
@@ -27,7 +27,12 @@ int main() {
   assert(first.minutesSincePrevious == -1);
   assert(cycle.resolve(first.id, 25, 150, 1000) == 25);
   assert(cycle.pumpOn());
+  const auto firstPulse = cycle.takeRefillReport();
+  assert(firstPulse.kind == HydrationRefillKind::PulseStarted && firstPulse.pulse == 1);
+  assert(firstPulse.weightG == 200 && firstPulse.targetMl == 150);
+  assert(cycle.takeRefillReport().kind == HydrationRefillKind::None);
   cycle.onWeight(400, 1100);
+  assert(cycle.takeRefillReport().kind == HydrationRefillKind::TargetReached);
   stable(cycle, 400, 1200);
   assert(!cycle.pending());
   lift(cycle, 2300);
@@ -96,6 +101,53 @@ int main() {
   }
   stable(deadline, 320, 13500);
   assert(!deadline.pumpOn());  // A pulse without measurable progress ends the refill.
+  const auto noProgress = deadline.takeRefillReport();
+  assert(noProgress.kind == HydrationRefillKind::NoWeightGain);
+  assert(noProgress.pulse == 2 && noProgress.weightG == noProgress.startWeightG);
+
+  HydrationCycle stale(settings);
+  stable(stale, 200, 0);
+  assert(stale.resolve(stale.event().id, 25, 150, 1000) == 25);
+  stale.tick(2201, true);
+  assert(!stale.refilling());
+  const auto staleWeight = stale.takeRefillReport();
+  assert(staleWeight.kind == HydrationRefillKind::ScaleStale && staleWeight.sampleAgeMs == 1201);
+
+  constexpr HydrationSettings calibrated{283, 190, 5, 4, 15, 1200, 1000, 12, 16.6f};
+  HydrationCycle fromEmpty(calibrated);
+  stable(fromEmpty, 283, 0);
+  assert(fromEmpty.resolve(fromEmpty.event().id, 25, 190, 1000) == 25);
+  unsigned starts = 0;
+  float cupWeight = 283;
+  uint32_t now = 1000;
+  for (;;) {
+    if (fromEmpty.pumpOn()) ++starts;
+    if (starts == 12 || !fromEmpty.pumpOn()) break;
+    cupWeight += 8.3f;
+    fromEmpty.onWeight(cupWeight, now + 500);
+    cupWeight += 8.3f;
+    fromEmpty.onWeight(cupWeight, now + 1000);
+    stable(fromEmpty, cupWeight, now + 1500);
+    now += 2500;
+  }
+  assert(starts == 12 && fromEmpty.pumpOn());
+  const float lastPulseWater = (473.0f - cupWeight) + 0.1f;
+  const uint32_t lastPulseMs = static_cast<uint32_t>(std::ceil((473.0f - cupWeight) * 1000.0f / 16.6f));
+  assert(lastPulseMs < 1000);
+  fromEmpty.tick(now + lastPulseMs - 1, true);
+  assert(fromEmpty.pumpOn());
+  fromEmpty.tick(now + lastPulseMs, true);
+  assert(!fromEmpty.pumpOn());
+  stable(fromEmpty, cupWeight + lastPulseWater, now + 500);
+  assert(!fromEmpty.refilling());
+  assert(fromEmpty.takeRefillReport().kind == HydrationRefillKind::TargetReached);
+
+  HydrationCycle voiceExtendsPulse(calibrated);
+  stable(voiceExtendsPulse, 453, 0);
+  assert(voiceExtendsPulse.resolve(voiceExtendsPulse.event().id, 25, 174, 1000) == 25);
+  assert(voiceExtendsPulse.requestFullRefill(1100));
+  voiceExtendsPulse.tick(1500, true);
+  assert(voiceExtendsPulse.pumpOn());
 
   HydrationCycle offline(settings);
   stable(offline, 200, 0);
@@ -139,6 +191,7 @@ int main() {
   assert(interrupted.requestFullRefill(3500));
   interrupted.onWeight(0, 3600);
   assert(!interrupted.refilling());
+  assert(interrupted.takeRefillReport().kind == HydrationRefillKind::CupRemoved);
   assert(!interrupted.requestFullRefill(3600));
 
   DrinkReminder reminder(1200000, 200, 30);

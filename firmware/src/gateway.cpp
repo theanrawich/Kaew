@@ -3,10 +3,12 @@
 #include <OneWire.h>
 #include <ctime>
 #include <bootloader_random.h>
+#include <esp_heap_caps.h>
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
+#include <mbedtls/platform.h>
 
 #include "drink_reminder.h"
 #include "actuator_control.h"
@@ -52,6 +54,12 @@
 #endif
 #ifndef HYDRATION_MAX_PUMP_MS
 #define HYDRATION_MAX_PUMP_MS 0
+#endif
+#ifndef HYDRATION_MAX_REFILL_PULSES
+#define HYDRATION_MAX_REFILL_PULSES 5
+#endif
+#ifndef HYDRATION_PUMP_FLOW_ML_PER_SECOND
+#define HYDRATION_PUMP_FLOW_ML_PER_SECOND 0.0f
 #endif
 #ifndef HYDRATION_STABLE_CHANGE_G
 #define HYDRATION_STABLE_CHANGE_G 4
@@ -108,7 +116,7 @@ DrinkReminder reminder(COUNTDOWN_SEC * 1000UL, CUP_WEIGHT_G, CUP_TOLERANCE_G);
 constexpr HydrationSettings hydrationSettings{
     CUP_WEIGHT_G, HYDRATION_MAX_WATER_ML, CUP_TOLERANCE_G,
     HYDRATION_STABLE_CHANGE_G, HYDRATION_MIN_DRINK_G, HYDRATION_MAX_SAMPLE_AGE_MS,
-    HYDRATION_MAX_PUMP_MS,
+    HYDRATION_MAX_PUMP_MS, HYDRATION_MAX_REFILL_PULSES, HYDRATION_PUMP_FLOW_ML_PER_SECOND,
 };
 HydrationCycle hydration(hydrationSettings);
 bool voiceRefillActive = false;
@@ -122,6 +130,23 @@ static_assert(HYDRATION_MAX_WATER_ML > 0 && HYDRATION_MAX_PUMP_MS > 0,
 void updatePumpOutput() {
   voiceRefillActive = voiceRefillActive && hydration.refilling();
   setHydrationRelay(hydration.pumpOn(), voiceRefillActive);
+
+  const auto report = hydration.takeRefillReport();
+  const char* message = nullptr;
+  switch (report.kind) {
+    case HydrationRefillKind::None: return;
+    case HydrationRefillKind::PulseStarted: message = "pulse started"; break;
+    case HydrationRefillKind::PulseEnded: message = "pulse ended; waiting for scale"; break;
+    case HydrationRefillKind::TargetReached: message = "target reached"; break;
+    case HydrationRefillKind::CupRemoved: message = "cup removed"; break;
+    case HydrationRefillKind::ScaleStale: message = "weight sample stale"; break;
+    case HydrationRefillKind::ScaleUnstable: message = "scale did not settle"; break;
+    case HydrationRefillKind::NoWeightGain: message = "weight gain too small"; break;
+    case HydrationRefillKind::PulseLimit: message = "pulse limit reached"; break;
+  }
+  Serial.printf("Hydration | %s; pulse=%u weight=%.2f g delta=%.2f g target=%u mL age=%lu ms\n",
+                message, report.pulse, report.weightG, report.weightG - report.startWeightG,
+                static_cast<unsigned>(report.targetMl), static_cast<unsigned long>(report.sampleAgeMs));
 }
 
 #if __has_include("gateway_wifi.h")
@@ -550,6 +575,19 @@ void uploadReadings(void*) {
 void setup() {
   vTaskPrioritySet(nullptr, TaskPriority::loop);  // loop() runs in this task; see task_priorities.h
   Serial.begin(115200);
+#if __has_include("gateway_wifi.h")
+  // Concurrent cloud connections exhaust the SDK's internal-only TLS heap.
+  // Install the allocator before starting any HTTPS tasks.
+  if (psramFound()) {
+    const int status = mbedtls_platform_set_calloc_free(
+        [](size_t count, size_t size) -> void* {
+          return heap_caps_calloc_prefer(count, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+                                         MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        },
+        heap_caps_free);
+    Serial.println(status == 0 ? "TLS | PSRAM allocator active" : "TLS | PSRAM allocator setup failed");
+  }
+#endif
   beginActuatorControl();
 #if USE_DISPLAY
   beginDisplay();

@@ -11,6 +11,8 @@ struct HydrationSettings {
   float minimumDrinkG;
   uint32_t maxSampleAgeMs;
   uint32_t maxPumpMs;
+  uint8_t maxRefillPulses;
+  float pumpFlowMlPerSecond;
 };
 
 struct HydrationEvent {
@@ -19,6 +21,20 @@ struct HydrationEvent {
   uint16_t estimatedDrunkMl = 0;
   uint16_t waterLeftMl = 0;
   int32_t minutesSincePrevious = -1;
+};
+
+enum class HydrationRefillKind : uint8_t {
+  None, PulseStarted, PulseEnded, TargetReached, CupRemoved, ScaleStale,
+  ScaleUnstable, NoWeightGain, PulseLimit,
+};
+
+struct HydrationRefillReport {
+  HydrationRefillKind kind;
+  unsigned pulse;
+  float weightG;
+  float startWeightG;
+  uint16_t targetMl;
+  uint32_t sampleAgeMs;
 };
 
 // Owned by the Gateway loop. All times are monotonic and use unsigned elapsed time.
@@ -31,6 +47,7 @@ public:
   bool enabled() const {
     return settings.maxWaterMl > 0 && settings.maxWaterMl <= 5000 &&
            settings.cupWeightG > settings.presenceToleranceG && settings.maxPumpMs > 0 &&
+           settings.maxRefillPulses > 0 &&
            settings.minimumDrinkG > settings.stableChangeG;
   }
 
@@ -46,6 +63,7 @@ public:
       stableSamples = 0;
       if (pending() || refillPhase != RefillPhase::Idle) baselineReady = false;
       activeEvent = {};
+      if (refilling()) recordRefill(HydrationRefillKind::CupRemoved, now);
       refillPhase = RefillPhase::Idle;
       if (absentSamples < 2) ++absentSamples;
       if (absentSamples == 2) lifted = true;
@@ -65,10 +83,15 @@ public:
     if (stableSamples < 3) return false;
 
     if (refillPhase == RefillPhase::Settling) {
-      if (!reachedTarget() && pulsesStarted < maxRefillPulses &&
-          grams - pulseStartWeightG > settings.stableChangeG) {
+      if (reachedTarget()) {
+        recordRefill(HydrationRefillKind::TargetReached, now);
+      } else if (pulsesStarted >= settings.maxRefillPulses) {
+        recordRefill(HydrationRefillKind::PulseLimit, now);
+      } else if (grams - pulseStartWeightG > settings.stableChangeG) {
         startPulse(now);
         return false;
+      } else {
+        recordRefill(HydrationRefillKind::NoWeightGain, now);
       }
       refillPhase = RefillPhase::Idle;
     }
@@ -122,6 +145,12 @@ public:
   bool pumpOn() const { return refillPhase == RefillPhase::Pumping; }
   bool refilling() const { return refillPhase != RefillPhase::Idle; }
 
+  HydrationRefillReport takeRefillReport() {
+    const auto report = refillReport;
+    refillReport.kind = HydrationRefillKind::None;
+    return report;
+  }
+
   bool requestFullRefill(uint32_t now) {
     expireSample(now);
     if (!haveSample || weightG < settings.cupWeightG - settings.presenceToleranceG ||
@@ -132,44 +161,66 @@ public:
     if (!refilling()) {
       pulsesStarted = 0;
       startPulse(now);
+    } else if (pumpOn()) {
+      pulseDurationMs = durationForPulse(pulseStartWeightG);
     }
     return true;
   }
 
 private:
   enum class RefillPhase : uint8_t { Idle, Pumping, Settling };
-  static constexpr unsigned maxRefillPulses = 5;
   static constexpr uint32_t maxSettlingMs = 5000;
 
   // One gram of water is approximately one milliliter.
   float waterMl() const { return std::fmax(0.0f, weightG - settings.cupWeightG); }
   bool reachedTarget() const { return waterMl() >= pumpTargetMl; }
 
+  void recordRefill(HydrationRefillKind kind, uint32_t now) {
+    refillReport = {kind, pulsesStarted, weightG, pulseStartWeightG, pumpTargetMl, now - sampledAt};
+  }
+
+  uint32_t durationForPulse(float startingWeight) const {
+    if (settings.pumpFlowMlPerSecond > 0) {
+      const float remainingMl = pumpTargetMl - std::fmax(0.0f, startingWeight - settings.cupWeightG);
+      const float estimatedMs = std::ceil(remainingMl * 1000.0f / settings.pumpFlowMlPerSecond);
+      if (estimatedMs > 0 && estimatedMs < settings.maxPumpMs) {
+        return static_cast<uint32_t>(estimatedMs);
+      }
+    }
+    return settings.maxPumpMs;
+  }
+
   void startPulse(uint32_t now) {
     refillPhase = RefillPhase::Pumping;
     phaseStartedAt = now;
+    pulseDurationMs = durationForPulse(weightG);
     pulseStartWeightG = weightG;
     ++pulsesStarted;
     stableSamples = 0;
     baselineReady = false;
+    recordRefill(HydrationRefillKind::PulseStarted, now);
   }
 
   void updateRefill(uint32_t now) {
     const uint32_t elapsed = now - phaseStartedAt;
     if (pumpOn()) {
       if (reachedTarget()) {
+        recordRefill(HydrationRefillKind::TargetReached, now);
         refillPhase = RefillPhase::Idle;
-      } else if (elapsed >= settings.maxPumpMs) {
+      } else if (elapsed >= pulseDurationMs) {
+        recordRefill(HydrationRefillKind::PulseEnded, now);
         refillPhase = RefillPhase::Settling;
         phaseStartedAt = now;
       }
     } else if (refillPhase == RefillPhase::Settling && elapsed >= maxSettlingMs) {
+      recordRefill(HydrationRefillKind::ScaleUnstable, now);
       refillPhase = RefillPhase::Idle;
     }
   }
 
   void expireSample(uint32_t now) {
     if (!haveSample || now - sampledAt <= settings.maxSampleAgeMs) return;
+    if (refilling()) recordRefill(HydrationRefillKind::ScaleStale, now);
     haveSample = false;
     lifted = false;
     baselineReady = false;
@@ -194,10 +245,12 @@ private:
 
   const HydrationSettings settings;
   HydrationEvent activeEvent;
+  HydrationRefillReport refillReport{};
   uint32_t sequence = 0;
   uint32_t previousAt = 0;
   uint32_t sampledAt = 0;
   uint32_t phaseStartedAt = 0;
+  uint32_t pulseDurationMs = 0;
   uint16_t pumpTargetMl = 0;
   float weightG = 0;
   float pulseStartWeightG = 0;
