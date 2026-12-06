@@ -195,6 +195,15 @@ function identifySensor(reading) {
   return null;
 }
 
+// Dashboard "at a glance" cards: plain-language summaries for non-technical users.
+function setGlance(key, value, note) {
+  const valueEl = $(`dash-${key}`);
+  if (valueEl.textContent !== value) valueEl.textContent = value;
+  $(`dash-${key}-note`).textContent = note;
+}
+const waterQuality = (ppm) => ppm <= 300 ? 'ดีมาก' : ppm <= 600 ? 'ดี' : ppm <= 900 ? 'พอใช้' : 'ควรเปลี่ยนน้ำ';
+const waterFeel = (c) => c < 15 ? 'เย็นจัด' : c < 25 ? 'เย็นสบาย' : c < 35 ? 'อุณหภูมิห้อง' : 'อุ่น';
+
 function updateSensorCard(key, reading) {
   const card = sensorCards[key];
   const measuredTime = reading.measuredAt ? `วัดเมื่อ ${formatTime(reading.measuredAt)}` : 'ไม่ทราบเวลาที่วัด';
@@ -209,16 +218,19 @@ function updateSensorCard(key, reading) {
     display.classList.toggle('no-water', noWater);
     display.classList.toggle('unknown', !hasWater && !noWater);
     $(card.name).textContent = reading.sensor || 'Water Level';
+    setGlance('water', hasWater ? 'มีน้ำ' : noWater ? 'น้ำหมด' : 'ไม่ทราบ', hasWater ? 'พร้อมเติมน้ำให้แก้ว' : noWater ? 'เติมน้ำในถังได้เลย' : measuredTime);
     return;
   }
   const unit = reading.unit || card.unit;
   showWeight(card.value, Number(reading.value).toLocaleString(), unit);
   $(card.name).textContent = reading.sensor || key.toUpperCase();
+  const number = Number(reading.value);
+  if (key === 'tds' && Number.isFinite(number)) setGlance('quality', waterQuality(number), measuredTime);
+  if (key === 'temp' && Number.isFinite(number)) setGlance('temp', `${Math.round(number)}°C`, waterFeel(number));
 }
 
 const nodeName = (id) => (Number(id) === 0 ? 'Gateway' : `Node ${id}`);
 const nodeOfflineAfterMs = 2 * 60 * 1000;
-const deviceCount = $('device-count');
 const deviceStatus = $('device-status');
 const deviceBadge = $('device-badge');
 const deviceBadgeLabel = deviceBadge.querySelector('span');
@@ -248,6 +260,10 @@ function renderNodeStatus() {
   if (hasCurrentSensorSnapshot) {
     if (onlineCount) setDeviceBadge(`อุปกรณ์ Online ${onlineCount}/${statuses.length}`, true);
     else setDeviceBadge(statuses.length ? 'อุปกรณ์ Offline' : 'ยังไม่มีอุปกรณ์');
+  }
+  if (hasCurrentSensorSnapshot) {
+    setGlance('online', onlineCount ? 'เชื่อมต่ออยู่' : statuses.length ? 'ออฟไลน์' : 'ยังไม่เชื่อมต่อ',
+      onlineCount ? 'แก้วส่งข้อมูลตามปกติ' : statuses.length ? 'แก้วไม่ได้ส่งข้อมูลมาสักพัก' : 'ยังไม่เคยได้รับข้อมูลจากแก้ว');
   }
   if (!statuses.length) statuses.push('ยังไม่มีอุปกรณ์ส่งข้อมูล');
   if (statuses.join('\n') !== [...deviceStatus.children].map((row) => row.textContent).join('\n')) {
@@ -286,17 +302,10 @@ function render({ latest, latestBySensor = {}, latestByNode = {}, nodes, count }
     const receivedAt = Math.max(...readings.map((reading) => Date.parse(reading.timestamp)).filter(Number.isFinite));
     return [id, receivedAt];
   });
-  deviceCount.innerHTML = `${nodeIds.length} <small>ตัว</small>`;
   renderNodeStatus();
   if (nodes) updateNodeOptions(nodes);
-  $('reading-count').innerHTML = `${count} <small>ครั้ง</small>`;
-  if (latest) {
-    const value = Number(latest.value).toLocaleString();
-    showWeight('dash-value', value, latest.unit);
-    $('dash-time').textContent = `รับข้อมูล ${formatTime(latest.timestamp)}`;
-  } else if (count === 0) {
-    showWeight('dash-value', '—', 'raw');
-    $('dash-time').textContent = 'รอข้อมูลจากเซนเซอร์';
+  if (!latest && count === 0) {
+    for (const key of ['water', 'quality', 'temp']) setGlance(key, 'รอข้อมูล', 'ยังไม่ได้รับข้อมูล');
     const labels = { hx711: 'HX711', tds: 'TDS', temp: 'Temp', water: 'Water Level' };
     for (const [key, card] of Object.entries(sensorCards)) {
       $(card.name).textContent = 'รอข้อมูลจาก ' + labels[key];
@@ -557,6 +566,7 @@ async function loadHydrationDaily() {
     if (signal.aborted) return;
     if (response.status === 403) {
       hydrationDailyCard.hidden = true;
+      $('goal-settings').hidden = true;
       return;
     }
     if (!response.ok) throw new Error('Daily hydration unavailable');
@@ -619,9 +629,9 @@ let autoRefillEnabled;
 
 function renderAutoRefill(enabled) {
   autoRefillEnabled = enabled;
-  autoRefillToggle.textContent = enabled ? 'ปิดการเติมน้ำอัตโนมัติ' : 'เปิดการเติมน้ำอัตโนมัติ';
+  autoRefillToggle.setAttribute('aria-checked', String(enabled));
   autoRefillToggle.disabled = false;
-  autoRefillStatus.textContent = enabled ? 'สถานะ: เปิด — AI สั่งเติมน้ำได้' : 'สถานะ: ปิด — AI จะไม่สั่งเติมน้ำ';
+  autoRefillStatus.textContent = enabled ? 'เปิดอยู่ · Kaew จะเติมน้ำให้เองเมื่อถึงเวลา' : 'ปิดอยู่ · Kaew จะเตือนให้ดื่ม แต่ไม่เติมน้ำให้เอง';
 }
 
 async function loadAutoRefill() {
@@ -664,10 +674,11 @@ function navigate(view) {
   if (currentView === 'actuator' && nextView !== 'actuator') releaseWater();
   currentView = nextView;
   for (const page of ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data']) $(`${page}-view`).classList.toggle('hidden', nextView !== page);
-  $('crumb').textContent = nextView === 'tts' ? 'Text To Speech' : nextView === 'management' ? 'Data Management' : nextView === 'body-data' ? 'น้ำหนัก / ส่วนสูง' : nextView[0].toUpperCase() + nextView.slice(1);
+  $('crumb').textContent = document.querySelector(`.nav-link[data-view="${nextView}"] .nav-text-long`)?.textContent || 'Dashboard';
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === nextView));
   syncVoicePolling(nextView === 'voice');
-  if (nextView === 'dashboard') { loadHydrationDaily(); loadAutoRefill(); }
+  if (nextView === 'dashboard' || nextView === 'body-data') loadHydrationDaily();
+  if (nextView === 'body-data') loadAutoRefill();
   if (nextView === 'sensor') openSensorHistory();
   if (nextView === 'actuator') loadHydrationLog();
   if (nextView === 'body-data' && !bodyDataLoaded && !bodyDataBusy) loadBodyData();
