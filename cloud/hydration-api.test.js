@@ -74,6 +74,29 @@ test('requests an initial serving and reminder when the first cup is placed', as
   });
 });
 
+test('asks Typhoon for the next reminder when the cup returns without a drink', async () => {
+  const api = fixture(async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /no_drink/);
+    assert.deepEqual(JSON.parse(messages[1].content), {
+      no_drink: true, estimated_drunk_ml: 0, water_left_ml: 120, max_water_ml: 190,
+      minutes_since_previous_drink: 35,
+    });
+    return completion('{"remind_in_minutes":15,"target_water_ml":150}');
+  });
+  const noDrink = {
+    eventId: 'idle-1', no_drink: true, estimated_drunk_ml: 0, water_left_ml: 120,
+    max_water_ml: 190, minutes_since_previous_drink: 35,
+  };
+  assert.deepEqual(await api(noDrink, {}), {
+    status: 200, body: { eventId: 'idle-1', remind_in_minutes: 15, target_water_ml: 150 },
+  });
+  const rejecting = fixture(() => assert.fail('provider should not be called'));
+  for (const bad of [
+    { ...noDrink, estimated_drunk_ml: 30 }, { ...noDrink, first_placement: true }, { ...noDrink, no_drink: false },
+  ]) assert.equal((await rejecting(bad, {})).status, 400);
+});
+
 test('blocks untrusted or invalid requests before contacting Typhoon', async () => {
   const api = fixture(() => assert.fail('provider should not be called'));
   assert.equal(await api(event, { unauthorized: true }), undefined);

@@ -49,7 +49,11 @@ int main() {
   assert(!cycle.pending());
   lift(cycle, 2300);
   stable(cycle, 397, 2900);
-  assert(!cycle.pending());  // Noise from picking up the same cup.
+  assert(cycle.pending());  // Picking up the same cup still asks for a decision.
+  assert(cycle.event().noDrink && cycle.event().estimatedDrunkMl == 0);
+  assert(cycle.event().waterLeftMl == 197);
+  assert(cycle.event().minutesSincePrevious == -1);
+  assert(cycle.resolve(cycle.event().id, 25, 190, 3950) == 25 && !cycle.pumpOn());
   lift(cycle, 4000);
   stable(cycle, 310, 5000);
   assert(cycle.pending());
@@ -75,7 +79,8 @@ int main() {
   assert(!cycle.pumpOn());
   cycle.onWeight(0, 12000);
   stable(cycle, 300, 12500);
-  assert(!cycle.pending());
+  assert(cycle.pending() && cycle.event().noDrink);  // Same cup back, nothing drunk.
+  assert(cycle.resolve(cycle.event().id, 25, 0, 13600) == 25);
 
   lift(cycle, 14000);
   stable(cycle, 260, 15000);

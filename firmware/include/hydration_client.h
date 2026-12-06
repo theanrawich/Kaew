@@ -27,7 +27,11 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   body["eventId"] = eventId;
   body["require_profile"] = true;
   body["estimated_drunk_ml"] = event.estimatedDrunkMl;
-  if (event.estimatedDrunkMl == 0) body["first_placement"] = true;
+  if (event.noDrink) {
+    body["no_drink"] = true;
+  } else if (event.estimatedDrunkMl == 0) {
+    body["first_placement"] = true;
+  }
   body["water_left_ml"] = event.waterLeftMl;
   body["max_water_ml"] = maxWaterMl;
   if (event.minutesSincePrevious >= 0) {

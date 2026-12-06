@@ -21,6 +21,7 @@ struct HydrationEvent {
   uint16_t estimatedDrunkMl = 0;
   uint16_t waterLeftMl = 0;
   int32_t minutesSincePrevious = -1;
+  bool noDrink = false;  // The cup came back without a measurable drink missing.
 };
 
 enum class HydrationRefillKind : uint8_t {
@@ -98,27 +99,31 @@ public:
 
     const bool firstPlacement = !handledFirstPlacement && waterMl() <= 5000;
     const float lossG = baselineG - grams;
-    const bool drank = lifted && baselineReady && lossG >= settings.minimumDrinkG &&
-                       lossG <= 5000 && waterMl() <= 5000;
+    const bool returned = lifted && baselineReady && waterMl() <= 5000;
+    const bool drank = returned && lossG >= settings.minimumDrinkG && lossG <= 5000;
+    const bool noDrink = returned && !firstPlacement && lossG < settings.minimumDrinkG;
     lifted = false;
     baselineReady = true;
     baselineG = grams;
-    if (!requestDecision || (!firstPlacement && !drank)) return false;
+    if (!requestDecision || (!firstPlacement && !drank && !noDrink)) return false;
     handledFirstPlacement = true;
 
     if (++sequence == 0) ++sequence;
     activeEvent.id = sequence;
     activeEvent.startedAt = now;
-    activeEvent.estimatedDrunkMl = firstPlacement ? 0 : static_cast<uint16_t>(std::lround(lossG));
+    activeEvent.estimatedDrunkMl = (firstPlacement || noDrink) ? 0 : static_cast<uint16_t>(std::lround(lossG));
     activeEvent.waterLeftMl = static_cast<uint16_t>(std::lround(waterMl()));
     activeEvent.minutesSincePrevious = -1;
+    activeEvent.noDrink = noDrink;
     canFillEvent = true;
     if (!firstPlacement) {
       if (havePrevious && now - previousAt <= 7UL * 24 * 60 * 60000) {
         activeEvent.minutesSincePrevious = (now - previousAt) / 60000;
       }
-      previousAt = now;
-      havePrevious = true;
+      if (!noDrink) {  // Only a real drink moves the "previous drink" time.
+        previousAt = now;
+        havePrevious = true;
+      }
     }
     return true;
   }
