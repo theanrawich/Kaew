@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const loginPage = readFileSync(new URL('./login.html', import.meta.url), 'utf8');
@@ -6,7 +6,7 @@ const destinations = new Set(['/', '/index.html', '/voice', '/tts', '/archify/ka
 const deployedOrigin = process.env.RENDER_EXTERNAL_URL;
 const cookieName = deployedOrigin?.startsWith('https:') ? '__Host-kaew-session' : 'kaew-session';
 const secureCookie = cookieName.startsWith('__Host-') ? '; Secure' : '';
-const sessions = new Map();
+const openStreams = new Map();
 
 export function sameOrigin(req) {
   return req.headers.origin === (deployedOrigin || 'http://' + req.headers.host);
@@ -17,22 +17,69 @@ function sessionId(req) {
     .find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
 }
 
-function endSession(id) {
-  const session = sessions.get(id);
-  if (!session) return;
-  sessions.delete(id);
-  clearTimeout(session.timer);
-  for (const stream of session.streams) stream.end();
+function sessionHash(req) {
+  const id = sessionId(req);
+  if (id && /^[A-Za-z0-9_-]{43}$/.test(id)) return hashId(id);
 }
 
-export function webSession(req) {
-  const id = sessionId(req);
-  const session = sessions.get(id);
-  if (session?.expiresAt <= Date.now()) {
-    endSession(id);
-    return undefined;
+function hashId(id) {
+  return createHash('sha256').update(id).digest('hex');
+}
+
+async function sessionRequest(path, method, body) {
+  const key = process.env.SUPABASE_SECRET_KEY;
+  if (!key || !process.env.SUPABASE_URL) throw new Error('Missing session storage configuration');
+  const response = await fetch(new URL('/rest/v1/' + path, process.env.SUPABASE_URL), {
+    method,
+    headers: { apikey: key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error('Session storage request failed');
+  return response;
+}
+
+export async function webSession(req) {
+  const hash = sessionHash(req);
+  if (!hash) return;
+
+  const response = await sessionRequest(
+    'kaew_web_sessions?select=user_id,access_token,expires_at&session_hash=eq.' + hash,
+    'GET',
+  );
+  const [row] = await response.json();
+  const expiresAt = Date.parse(row?.expires_at);
+  if (expiresAt > Date.now()) {
+    return { hash, expiresAt, userId: row.user_id, accessToken: row.access_token };
   }
-  return session;
+}
+
+function closeStreams(hash) {
+  for (const stream of openStreams.get(hash) ?? []) stream.end();
+}
+
+export function trackSessionStream(req, res, session) {
+  const streams = openStreams.get(session.hash) ?? new Set();
+  openStreams.set(session.hash, streams);
+  streams.add(res);
+  const expiry = setTimeout(() => res.end(), session.expiresAt - Date.now()).unref();
+  // A logout may reach another Render instance during a deployment.
+  let recheck;
+  const verify = async () => {
+    try {
+      if (!await webSession(req)) return res.end();
+    } catch {
+      return res.end();
+    }
+    if (!res.writableEnded && !res.destroyed) recheck = setTimeout(verify, 15000).unref();
+  };
+  recheck = setTimeout(verify, 15000).unref();
+  res.once('close', () => {
+    clearTimeout(expiry);
+    clearTimeout(recheck);
+    streams.delete(res);
+    if (streams.size === 0) openStreams.delete(session.hash);
+  });
 }
 
 function setCookie(res, id, maxAge) {
@@ -89,16 +136,20 @@ export async function handleLogin(req, res, url, readBody) {
     const lifetime = Math.min(result.expires_in, 3600);
     if (!Number.isSafeInteger(lifetime) || lifetime <= 0) throw new Error('Invalid Supabase session lifetime');
 
-    endSession(sessionId(req));
+    if (!result.user.id || typeof result.access_token !== 'string' || !result.access_token) {
+      throw new Error('Invalid Supabase session');
+    }
+    const previousHash = sessionHash(req);
     const id = randomBytes(32).toString('base64url');
-    const timer = setTimeout(() => endSession(id), lifetime * 1000).unref();
-    sessions.set(id, {
-      expiresAt: Date.now() + lifetime * 1000,
-      timer,
-      streams: new Set(),
-      userId: result.user.id,
-      accessToken: result.access_token,
+    const expiresAt = Date.now() + lifetime * 1000;
+    await sessionRequest('rpc/kaew_start_web_session', 'POST', {
+      new_hash: hashId(id),
+      owner_id: result.user.id,
+      new_access_token: result.access_token,
+      expiry: new Date(expiresAt).toISOString(),
+      previous_hash: previousHash ?? null,
     });
+    closeStreams(previousHash);
     setCookie(res, id, lifetime);
     res.writeHead(303, { Location: next });
     res.end();
@@ -107,8 +158,12 @@ export async function handleLogin(req, res, url, readBody) {
   }
 }
 
-export function handleLogout(req, res) {
-  endSession(sessionId(req));
+export async function handleLogout(req, res) {
+  const hash = sessionHash(req);
+  if (hash) {
+    await sessionRequest('kaew_web_sessions?session_hash=eq.' + hash, 'DELETE');
+    closeStreams(hash);
+  }
   setCookie(res, '', 0);
   redirectToLogin(res);
 }

@@ -6,7 +6,7 @@ import { createReminderApi } from './reminder-api.js';
 import { createHydrationApi } from './hydration-api.js';
 import { createHydrationDaily } from './hydration-daily.js';
 import { createAutoRefill } from './auto-refill.js';
-import { handleLogin, handleLogout, redirectToLogin, sameOrigin, webSession } from './web-auth.js';
+import { handleLogin, handleLogout, redirectToLogin, sameOrigin, trackSessionStream, webSession } from './web-auth.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -363,10 +363,13 @@ const server = http.createServer(async (req, res) => {
     if (isPost && (url.pathname === '/login' || url.pathname === '/logout')) {
       if (!sameOrigin(req)) return send(res, 403, { error: 'คำขอไม่ได้มาจากเว็บไซต์ Kaew' });
       if (url.pathname === '/login') return handleLogin(req, res, url, readBody);
-      return handleLogout(req, res);
+      try { return await handleLogout(req, res); }
+      catch { return send(res, 503, { error: 'ระบบออกจากระบบไม่พร้อมใช้งาน กรุณาลองใหม่' }); }
     }
 
-    const session = webSession(req);
+    let session;
+    try { session = await webSession(req); }
+    catch { return send(res, 503, { error: 'ระบบตรวจสอบการเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองใหม่' }); }
     if (!session) {
       if (!url.pathname.startsWith('/api/') && ['GET', 'HEAD'].includes(req.method)) {
         return redirectToLogin(res, url.pathname);
@@ -387,13 +390,11 @@ const server = http.createServer(async (req, res) => {
       return hydrationDaily.handle(req, res, session);
     }
     if (url.pathname === '/api/sensors/events' && req.method === 'GET') {
-      session.streams.add(res);
-      res.on('close', () => session.streams.delete(res));
+      trackSessionStream(req, res, session);
       return sensorApi.openStream(res);
     }
     if (url.pathname === '/api/voice/events' && req.method === 'GET') {
-      session.streams.add(res);
-      res.on('close', () => session.streams.delete(res));
+      trackSessionStream(req, res, session);
       return openVoiceStream(res);
     }
   }

@@ -13,10 +13,18 @@ test('TTS rejects oversized WAVs and retains jobs until acknowledged', { timeout
   // Replace only the external TTS provider. The server still decodes real MP3 frames.
   const source = `
     import { EdgeTTS } from ${JSON.stringify(import.meta.resolve('node-edge-tts'))};
+    import { stubWebSessionStore } from ${JSON.stringify(import.meta.resolve('./test-support/web-session-store.js'))};
+    const webSessions = stubWebSessionStore();
     const fetchProvider = globalThis.fetch;
-    globalThis.fetch = (url, options) => String(url) === 'https://test-supabase.example/auth/v1/token?grant_type=password'
-      ? Promise.resolve(Response.json({ expires_in: 3600, user: { app_metadata: { kaew_web: true } } }))
-      : fetchProvider(url, options);
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith('/auth/v1/token?grant_type=password')) {
+        return Response.json({
+          expires_in: 3600, access_token: 'test-access-token',
+          user: { id: 'ad122c01-a5d3-46e0-95f9-c455b5234911', app_metadata: { kaew_web: true } },
+        });
+      }
+      return await webSessions.request(url, options) ?? fetchProvider(url, options);
+    };
     EdgeTTS.prototype.streamAudio = async function* (text) {
       const frame = Buffer.alloc(144, 0x55);
       Buffer.from('fff364c40000000348000000004c414d45555555554c414d45342e30', 'hex').copy(frame);
@@ -28,7 +36,7 @@ test('TTS rejects oversized WAVs and retains jobs until acknowledged', { timeout
     env: {
       ...process.env, PORT: String(port), KAEW_DEVICE_TOKEN: 'test-tts-token',
       RENDER_EXTERNAL_URL: '', SUPABASE_URL: 'https://test-supabase.example',
-      SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
+      SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key', SUPABASE_SECRET_KEY: 'test-secret-key',
     },
   });
   const exited = once(server, 'exit');

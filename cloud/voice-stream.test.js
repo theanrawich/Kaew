@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
+import { stubWebSessionStore } from './test-support/web-session-store.js';
 
 // Replies from Typhoon inside the server process so no real API is called.
 const typhoonStub = 'data:text/javascript,' + encodeURIComponent(`
@@ -50,7 +51,9 @@ function gatewayWav() {
 }
 
 test('STT forwards every wake-word transcript to the model and returns its refill decision', { timeout: 10000 }, async (t) => {
-  const supabase = createServer((req, res) => {
+  const webSessions = stubWebSessionStore();
+  const supabase = createServer(async (req, res) => {
+    if (await webSessions.respond(req, res)) return;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       expires_in: 3600,
@@ -69,6 +72,7 @@ test('STT forwards every wake-word transcript to the model and returns its refil
       RENDER_EXTERNAL_URL: 'https://kaew-cloud.onrender.com',
       SUPABASE_URL: 'http://127.0.0.1:' + supabase.address().port,
       SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
+      SUPABASE_SECRET_KEY: 'test-secret-key',
       KAEW_DEVICE_TOKEN: 'test-gateway-token',
       TYPHOON_API_KEY: 'test-typhoon-key',
     },
