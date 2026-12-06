@@ -336,4 +336,43 @@ int main() {
   reminder.onWeight(310, 1500);
   reminder.onWeight(310, 2000);
   assert(reminder.remainingMs(2000) == 20 * 60000UL);
+
+  // Overflow guard: no water without a cup, into a full cup, or from stale data.
+  {
+    constexpr HydrationSettings guarded{283, 190, 5, 4, 15, 1200, 15000, 12, 16.6f};
+    HydrationCycle cup(guarded);
+    assert(!cup.canPour(0));  // No weight yet.
+    feed(cup, 0, 0);
+    feed(cup, 0, 500);
+    assert(!cup.canPour(500));  // Empty scale.
+    assert(!cup.requestFullRefill(500));
+    assert(!cup.pumpOn());
+    stable(cup, 283, 1000);
+    assert(cup.canPour(2000));
+    assert(!cup.canPour(3201));  // Weight went stale.
+    stable(cup, 283 + 185, 4000);  // 185 mL + one sample of flow would pass 190 mL.
+    assert(!cup.canPour(5000));  // The web button stops short; a timed refill may top it up.
+    stable(cup, 283 + 190, 5500);
+    assert(!cup.requestFullRefill(6500));
+    assert(!cup.pumpOn());
+    stable(cup, 283 + 100, 6000 + 1000);
+    assert(cup.canPour(8000));
+    cup.onTankLevel(false, 8000);
+    assert(!cup.canPour(8000));  // Dry tank.
+
+    // A long pulse stops one sample early instead of overshooting the full level.
+    HydrationCycle filling(guarded);
+    stable(filling, 283, 0);
+    assert(filling.requestFullRefill(1000) && filling.pumpOn());
+    float grams = 283;
+    uint32_t t = 1000;
+    while (filling.pumpOn()) {
+      t += 500;
+      grams += 8.3f;
+      feed(filling, grams, t);
+      assert(t < 20000);
+    }
+    assert(grams - 283 <= 190);
+    assert(filling.takeRefillReport().kind == HydrationRefillKind::TargetReached);
+  }
 }

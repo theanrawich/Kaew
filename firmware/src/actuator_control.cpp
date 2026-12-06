@@ -34,12 +34,21 @@ int64_t manualLeaseExpiresAtMs = 0;
 uint32_t manualLeaseStartedAtMs = 0;
 uint32_t manualLeaseDurationMs = 0;
 constexpr uint32_t maxManualLeaseMs = 2500;
+// How long one allowManualPour(true) keeps manual pouring permitted.
+constexpr uint32_t manualPourPermitMs = 300;
+uint32_t manualPourPermittedUntilMs = 0;
+bool manualPourBlocked = false;  // A manual request was refused or stopped; logged by the safety task.
+
+bool manualPourPermittedLocked() {
+  return static_cast<int32_t>(manualPourPermittedUntilMs - millis()) > 0;
+}
 
 constexpr uint8_t relayOnLevel = MOTOR_RELAY_ACTIVE_HIGH ? HIGH : LOW;
 constexpr uint8_t relayOffLevel = MOTOR_RELAY_ACTIVE_HIGH ? LOW : HIGH;
 
 void updateRelayOutputLocked() {
-  const bool shouldBeOn = !relayWatchdogTripped && (manualRelayRequested || hydrationRelayRequested);
+  const bool shouldBeOn = !relayWatchdogTripped &&
+                          ((manualRelayRequested && manualPourPermittedLocked()) || hydrationRelayRequested);
   if (shouldBeOn && !relayOn) relayStartedAtMs = millis();
   relayOn = shouldBeOn;
   digitalWrite(MOTOR_RELAY_PIN, relayOn ? relayOnLevel : relayOffLevel);
@@ -61,6 +70,14 @@ void applyManualLease(int64_t expiresAtMs) {
     updateRelayOutputLocked();
   } else if (!voiceRefillReserved && expiresAtMs > manualLeaseExpiresAtMs &&
              remainingMs > 0 && remainingMs <= maxManualLeaseMs) {
+    if (!manualPourPermittedLocked()) {
+      manualRelayRequested = false;
+      manualPourBlocked = true;
+      manualLeaseExpiresAtMs = expiresAtMs;
+      updateRelayOutputLocked();
+      portEXIT_CRITICAL(&relayMux);
+      return;
+    }
     manualRelayRequested = true;
     manualLeaseExpiresAtMs = expiresAtMs;
     manualLeaseStartedAtMs = millis();
@@ -82,6 +99,7 @@ void setHydrationRelayRequest(bool open, bool keepVoiceReservation) {
 void relaySafetyTask(void*) {
   for (;;) {
     bool stoppedByWatchdog = false;
+    bool pourBlocked = false;
     portENTER_CRITICAL(&relayMux);
     if (relayOn && static_cast<uint32_t>(millis() - relayStartedAtMs) >= MOTOR_MAX_ON_MS) {
       manualRelayRequested = false;
@@ -94,9 +112,17 @@ void relaySafetyTask(void*) {
                 unixTimeMs() >= manualLeaseExpiresAtMs)) {
       manualRelayRequested = false;
       updateRelayOutputLocked();
+    } else if (manualRelayRequested && !manualPourPermittedLocked()) {
+      // Cup lifted, cup full, tank dry or the weight went stale while the button is held.
+      manualRelayRequested = false;
+      manualPourBlocked = true;
+      updateRelayOutputLocked();
     }
+    pourBlocked = manualPourBlocked;
+    manualPourBlocked = false;
     portEXIT_CRITICAL(&relayMux);
     if (stoppedByWatchdog) gatewayLog("Actuator", "watchdog: maximum motor-on time reached; relay off");
+    if (pourBlocked) gatewayLog("Actuator", "manual pour blocked: no cup, cup full or tank empty");
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
@@ -267,5 +293,16 @@ void setHydrationRelay(bool on, bool keepVoiceReservation) {
 #else
   (void)on;
   (void)keepVoiceReservation;
+#endif
+}
+
+void allowManualPour(bool allowed) {
+#if USE_RELAY
+  portENTER_CRITICAL(&relayMux);
+  manualPourPermittedUntilMs = allowed ? millis() + manualPourPermitMs : millis();
+  if (!allowed) updateRelayOutputLocked();
+  portEXIT_CRITICAL(&relayMux);
+#else
+  (void)allowed;
 #endif
 }

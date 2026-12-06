@@ -134,6 +134,8 @@ static_assert(HYDRATION_MAX_WATER_ML > 0 && HYDRATION_MAX_PUMP_MS > 0,
 void updatePumpOutput() {
   voiceRefillActive = voiceRefillActive && hydration.refilling();
   setHydrationRelay(hydration.pumpOn(), voiceRefillActive);
+  // The automatic refill has its own checks; the web button gets the same ones here.
+  allowManualPour(!hydration.refilling() && hydration.canPour(millis()));
 
   const bool tankEmpty = hydration.tankEmpty(millis());
   if (tankEmptyAlert.exchange(tankEmpty) != tankEmpty) {
