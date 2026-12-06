@@ -191,6 +191,7 @@ const bodyDataApi = createBodyDataApi({ send, readBody });
 const sensorApi = createSensorApi({ send, readBody, authorizeDevice });
 // Alerts the gateway should also say aloud; the speaker task picks them up from the TTS queue.
 const spokenAlerts = {
+  drink: 'ถึงเวลาดื่มน้ำแล้ว',
   'tank-empty': 'น้ำในแท็งก์หมดแล้ว กรุณาเติมน้ำ',
 };
 const spokenAlertAudio = new Map();

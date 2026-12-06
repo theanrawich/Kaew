@@ -146,8 +146,8 @@ void updatePumpOutput() {
                                       : "tank refilled: pump unlocked");
   }
 #if __has_include("gateway_wifi.h")
-  // Telegram and the speaker cue only for a real dry reading (not a missing node), once until the sensor reads wet,
-  // and at most every 10 minutes so a level sensor flickering at the threshold cannot spam.
+  // Queue the cloud alert on a confirmed dry reading, once per wet-to-dry cycle
+  // and at most every 10 minutes so a flickering sensor cannot spam.
   constexpr uint32_t tankAlertGapMs = 10UL * 60 * 1000;
   static bool tankDryAlerted = false;
   static bool tankAlertSent = false;
@@ -159,7 +159,6 @@ void updatePumpOutput() {
     tankAlertSent = true;
     tankAlertAt = now;
     queueAlert(AlertKind::TankEmpty);
-    playSpeakerTankEmpty();
   } else if (tankDryAlerted && hydration.tankReportsWet(now)) {
     tankDryAlerted = false;
   }
@@ -583,19 +582,18 @@ void uploadAlert() {
 }
 #endif
 
-// Advances the countdown and keeps the alarm sound in step with the reminder state.
+// Advances the countdown and queues an alert when it expires.
 void updateReminder() {
   static ReminderState lastState = ReminderState::Idle;
   reminder.tick(millis());
   const ReminderState state = reminder.state();
   if (state == lastState) return;
   lastState = state;
-  setSpeakerAlarm(state == ReminderState::Alarm);
   switch (state) {
     case ReminderState::Idle: gatewayLog("Reminder", "cup lifted: idle"); break;
     case ReminderState::Counting: gatewayLog("Reminder", "cup placed: counting %d s", COUNTDOWN_SEC); break;
     case ReminderState::Alarm:
-      gatewayLog("Reminder", "time's up: alarm on");
+      gatewayLog("Reminder", "time's up");
 #if __has_include("gateway_wifi.h")
       queueAlert(AlertKind::Drink);
 #endif
