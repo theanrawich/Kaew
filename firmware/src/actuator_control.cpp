@@ -5,6 +5,7 @@
 #include <freertos/task.h>
 
 #include "actuator_control.h"
+#include "gateway_log.h"
 #include "task_priorities.h"
 
 #ifndef USE_RELAY
@@ -95,7 +96,7 @@ void relaySafetyTask(void*) {
       updateRelayOutputLocked();
     }
     portEXIT_CRITICAL(&relayMux);
-    if (stoppedByWatchdog) Serial.println("Actuator watchdog | maximum motor-on time reached; relay off");
+    if (stoppedByWatchdog) gatewayLog("Actuator", "watchdog: maximum motor-on time reached; relay off");
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
@@ -166,7 +167,7 @@ bool pollManualLease() {
       document["command"] != "hold" ||
       !document["id"].is<const char*>() ||
       !document["expiresAt"].is<int64_t>()) {
-    Serial.println("Actuator returned an invalid lease");
+    gatewayLog("Actuator", "returned an invalid lease");
     knownLeaseState = "idle";
     return false;
   }
@@ -202,7 +203,7 @@ void commandPollingTask(void*) {
     knownLeaseState = "idle";
     const uint32_t now = millis();
     if (now - lastFailureLogMs >= 5000) {
-      Serial.println("Actuator lease polling failed; retrying");
+      gatewayLog("Actuator", "lease polling failed; retrying");
       lastFailureLogMs = now;
     }
     vTaskDelay(pdMS_TO_TICKS(commandRetryDelayMs));
@@ -219,27 +220,27 @@ void beginActuatorControl() {
 
 #if USE_RELAY
   if (xTaskCreate(relaySafetyTask, "kaew-actuator-safe", 2048, nullptr, TaskPriority::loop, nullptr) != pdPASS) {
-    Serial.println("Actuator safety task unavailable; relay remains off");
+    gatewayLog("Actuator", "safety task unavailable; relay remains off");
     return;
   }
   relaySafetyReady = true;
 #if __has_include("gateway_wifi.h")
   if (!deviceToken[0]) {
-    Serial.println("Actuator command polling disabled: configure KAEW_DEVICE_TOKEN");
+    gatewayLog("Actuator", "command polling disabled: configure KAEW_DEVICE_TOKEN");
     return;
   }
   if (xTaskCreate(commandPollingTask, "kaew-actuator-net", 8192, nullptr, TaskPriority::upload, nullptr) != pdPASS) {
-    Serial.println("Actuator command task unavailable; relay remains off");
+    gatewayLog("Actuator", "command task unavailable; relay remains off");
     return;
   }
-  Serial.printf("Actuator control ready | GPIO %d active %s, max on %lu ms\n",
-                MOTOR_RELAY_PIN, MOTOR_RELAY_ACTIVE_HIGH ? "HIGH" : "LOW",
-                static_cast<unsigned long>(MOTOR_MAX_ON_MS));
+  gatewayLog("Actuator", "control ready: GPIO %d active %s, max on %lu ms",
+             MOTOR_RELAY_PIN, MOTOR_RELAY_ACTIVE_HIGH ? "HIGH" : "LOW",
+             static_cast<unsigned long>(MOTOR_MAX_ON_MS));
 #else
-  Serial.println("Actuator command polling disabled: configure include/gateway_wifi.h");
+  gatewayLog("Actuator", "command polling disabled: configure include/gateway_wifi.h");
 #endif
 #else
-  Serial.println("Actuator relay disabled (USE_RELAY=0)");
+  gatewayLog("Actuator", "relay disabled (USE_RELAY=0)");
 #endif
 }
 
