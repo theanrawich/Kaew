@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
 import test from 'node:test';
+import { stubWebSessionStore } from './test-support/web-session-store.js';
 
 test('Kaew requires a Supabase login for pages, data and web controls', async (t) => {
   const measurements = new Map();
@@ -12,7 +15,9 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
     ['admin', 'ad122c01-a5d3-46e0-95f9-c455b5234911'],
     ['second', '2bfc72f2-32de-4e63-816e-981ed33814b1'],
   ]);
+  const webSessions = stubWebSessionStore();
   const supabase = createServer(async (req, res) => {
+    if (await webSessions.respond(req, res)) return;
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/rest/v1/rpc/kaew_hydration_daily') {
       assert.equal(req.headers.apikey, 'test-secret-key');
@@ -56,26 +61,31 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   await once(supabase, 'listening');
   t.after(() => { supabase.closeAllConnections(); supabase.close(); });
 
-  const server = spawn(process.execPath, ['cloud/server.js'], {
-    env: {
-      ...process.env,
-      PORT: '0',
-      RENDER_EXTERNAL_URL: 'https://kaew-cloud.onrender.com',
-      SUPABASE_URL: 'http://127.0.0.1:' + supabase.address().port,
-      SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
-      SUPABASE_SECRET_KEY: 'test-secret-key',
-      KAEW_DEVICE_TOKEN: 'test-gateway-token',
-      KAEW_GATEWAY_PROFILE_USER_ID: accounts.get('admin'),
-      TYPHOON_API_KEY: '',
-    },
-  });
-  const exited = once(server, 'exit');
-  t.after(async () => { server.kill(); await exited; });
-  const [output] = await Promise.race([
-    once(server.stdout, 'data'),
-    exited.then(([code]) => { throw new Error('Kaew server exited with ' + code); }),
-  ]);
-  const origin = 'http://127.0.0.1:' + /listening on (\d+)/.exec(output.toString())[1];
+  let origin;
+  const startKaew = async () => {
+    const server = spawn(process.execPath, ['cloud/server.js'], {
+      env: {
+        ...process.env,
+        PORT: '0',
+        RENDER_EXTERNAL_URL: 'https://kaew-cloud.onrender.com',
+        SUPABASE_URL: 'http://127.0.0.1:' + supabase.address().port,
+        SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
+        SUPABASE_SECRET_KEY: 'test-secret-key',
+        KAEW_DEVICE_TOKEN: 'test-gateway-token',
+        KAEW_GATEWAY_PROFILE_USER_ID: accounts.get('admin'),
+        TYPHOON_API_KEY: '',
+      },
+    });
+    const exited = once(server, 'exit');
+    const [output] = await Promise.race([
+      once(server.stdout, 'data'),
+      exited.then(([code]) => { throw new Error('Kaew server exited with ' + code); }),
+    ]);
+    origin = 'http://127.0.0.1:' + /listening on (\d+)/.exec(output.toString())[1];
+    return async () => { server.kill(); await exited; };
+  };
+  let stopKaew = await startKaew();
+  t.after(() => stopKaew());
   const request = (path, options) => fetch(origin + path, { redirect: 'manual', ...options });
   const diagram = '/archify/kaew.html';
   const hydrationDailyPath = '/api/hydration/daily';
@@ -114,6 +124,19 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   const headers = { Cookie: setCookie.split(';')[0], Origin: 'https://kaew-cloud.onrender.com' };
   assert.equal((await request(diagram, { headers })).status, 200);
   assert.match(await (await request('/', { headers })).text(), /id="hydration-daily-form"/);
+
+  await stopKaew();
+  stopKaew = await startKaew();
+  assert.equal((await request(diagram, { headers })).status, 200);
+  assert.equal((await request('/api/body-data', { headers })).status, 200);
+
+  webSessions.setAvailable(false);
+  assert.equal((await request(diagram, { headers })).status, 503);
+  assert.equal((await request('/logout', { method: 'POST', headers })).status, 503);
+  assert.equal((await login('test-password')).status, 503);
+  webSessions.setAvailable(true);
+  assert.equal((await request(diagram, { headers })).status, 200);
+
   const saveGoal = (origin) => request(hydrationDailyPath, {
     method: 'POST',
     headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' },
@@ -149,7 +172,10 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   assert.equal((await saveBodyData({ weight: 64.5, height: 172 })).status, 204);
   assert.equal((await saveBodyData({ weight: 65, height: 172.1 })).status, 204);
   assert.deepEqual(await (await request(bodyDataPath, { headers })).json(), { weight: 65, height: 172.1 });
+  const stream = await request('/api/voice/events', { headers, signal: AbortSignal.timeout(3000) });
+  assert.equal(stream.status, 200);
   assert.equal((await request('/logout', { method: 'POST', headers })).status, 303);
+  await stream.text();
   assert.equal((await request(bodyDataPath, { headers })).status, 401);
   const second = await login('test-password', headers.Origin, '/', 'second');
   assert.equal(second.status, 303);
@@ -157,4 +183,45 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   assert.equal(await (await request(bodyDataPath, { headers: secondHeaders })).json(), null);
   assert.equal((await request(hydrationDailyPath, { headers: secondHeaders })).status, 403);
   assert.equal((await request('/api/voice', { headers })).status, 401);
+  for (const row of webSessions.sessions.values()) row.expires_at = new Date(0).toISOString();
+  assert.equal((await request(bodyDataPath, { headers: secondHeaders })).status, 401);
+});
+
+test('web session migration grants only the service role access and rolls back failed rotation', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const userId = 'ad122c01-a5d3-46e0-95f9-c455b5234911';
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role bypassrls;
+    create schema auth;
+    create table auth.users (id uuid primary key);
+  `);
+  await db.query('insert into auth.users values ($1)', [userId]);
+  const migration = new URL('../supabase/migrations/20261206153933_kaew_web_sessions.sql', import.meta.url);
+  await db.exec(await readFile(migration, 'utf8'));
+  for (const role of ['anon', 'authenticated']) {
+    const { rows } = await db.query(`
+      select has_table_privilege($1, 'public.kaew_web_sessions', 'SELECT,INSERT,UPDATE,DELETE') as table_access,
+             has_function_privilege($1, 'public.kaew_start_web_session(text,uuid,text,timestamptz,text)', 'EXECUTE') as rotate
+    `, [role]);
+    assert.deepEqual(rows[0], { table_access: false, rotate: false });
+  }
+
+  await db.exec('set role service_role');
+  const save = (hash, owner, expiry, previous = null) =>
+    db.query('select public.kaew_start_web_session($1, $2, $3, $4, $5)',
+      [hash, owner, 'test-token', expiry, previous]);
+  const expiresSoon = new Date(Date.now() + 60000).toISOString();
+  await save('expired', userId, new Date(0).toISOString());
+  await save('previous', userId, expiresSoon);
+  await assert.rejects(save('replacement', '11111111-1111-4111-8111-111111111111', expiresSoon, 'previous'),
+    { code: '23503' });
+  const hashes = async () => (await db.query('select session_hash from public.kaew_web_sessions')).rows;
+  assert.deepEqual(await hashes(), [{ session_hash: 'previous' }]);
+  await save('replacement', userId, expiresSoon, 'previous');
+  assert.deepEqual(await hashes(), [{ session_hash: 'replacement' }]);
+  await db.query('delete from public.kaew_web_sessions where session_hash = $1', ['replacement']);
+  assert.deepEqual(await hashes(), []);
 });

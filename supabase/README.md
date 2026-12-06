@@ -39,7 +39,7 @@ where email = 'username@kaew-cloud.onrender.com'
   and email_confirmed_at is not null;
 ```
 
-The web session lives in the Kaew server for up to one hour or until logout or a server restart. Removing the user's website access in Supabase blocks new sign-ins. Existing Kaew sessions expire within the hour.
+Apply the [web session migration](migrations/20261206153933_kaew_web_sessions.sql) before deploying the cloud change. Kaew stores web sessions in Supabase so they survive Render restarts for up to one hour or until logout. Users with sessions from the previous in-memory version sign in again after the first deployment. Removing a user's website access in Supabase blocks new sign-ins. Existing Kaew sessions expire within the hour.
 
 ## Verify the demo
 

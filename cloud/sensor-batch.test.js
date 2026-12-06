@@ -6,6 +6,7 @@ import { createServer as httpServer } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import test from 'node:test';
+import { stubWebSessionStore } from './test-support/web-session-store.js';
 
 test('sensor API persists authenticated batches, validates replays and reloads history after restart', async (t) => {
   const db = new PGlite();
@@ -33,10 +34,15 @@ test('sensor API persists authenticated batches, validates replays and reloads h
   let dropNextWriteResponse = false;
   let releaseWrite;
   let holdWriteResponse;
+  const webSessions = stubWebSessionStore();
   const rpc = httpServer(async (req, res) => {
+    if (await webSessions.respond(req, res)) return;
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/auth/v1/token?grant_type=password') {
-      res.end(JSON.stringify({ expires_in: 3600, user: { app_metadata: { kaew_web: true } } }));
+      res.end(JSON.stringify({
+        expires_in: 3600, access_token: 'test-access-token',
+        user: { id: 'ad122c01-a5d3-46e0-95f9-c455b5234911', app_metadata: { kaew_web: true } },
+      }));
       return;
     }
     if (databaseOffline) { res.writeHead(503); res.end('{}'); return; }
