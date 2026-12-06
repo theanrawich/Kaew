@@ -15,6 +15,7 @@ themeToggle.addEventListener('click', () => {
 });
 const bodyDataForm = $('body-data-form');
 const bodyDataStatus = $('body-data-status');
+const bodyDataSessionExpired = 'เซสชันหมดอายุ เปิดหน้าเข้าสู่ระบบในแท็บใหม่ แล้วกลับมาที่หน้านี้';
 let bodyDataLoaded = false;
 let bodyDataBusy = false;
 
@@ -33,6 +34,7 @@ async function loadBodyData() {
   setBodyDataStatus('กำลังโหลดข้อมูล…');
   try {
     const response = await fetch('/api/body-data');
+    if (response.status === 401) throw new Error(bodyDataSessionExpired);
     if (!response.ok) throw new Error((await response.json()).error);
     const measurement = await response.json();
     bodyDataForm.elements.weight.value = measurement?.weight ?? '';
@@ -61,6 +63,7 @@ bodyDataForm.addEventListener('submit', async (event) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(bodyData),
     });
+    if (response.status === 401) throw new Error(bodyDataSessionExpired + ' เพื่อกดบันทึกอีกครั้ง');
     if (!response.ok) throw new Error((await response.json()).error);
     bodyDataLoaded = true;
     setBodyDataStatus('บันทึกข้อมูลแล้ว', 'success');

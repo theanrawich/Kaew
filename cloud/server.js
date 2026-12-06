@@ -12,6 +12,7 @@ import { EdgeTTS } from 'node-edge-tts';
 import { MPEGDecoder } from 'mpg123-decoder';
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
+const wifiConnectedAudio = await readFile(new URL('./audio/wifi-connected.wav', import.meta.url));
 const port = Number(process.env.PORT || 3000);
 const voiceHistory = [];
 const voiceStreams = new Set();
@@ -44,7 +45,6 @@ const actuatorLongPollMs = 20000;
 const actuatorClientSequences = new Map();
 const actuatorClientSequenceTtlMs = 60 * 60 * 1000;
 let ttsPending = 0;
-let wifiConnectedAudio;
 const ttsWavHeaderBytes = 44;
 const maxTtsWavBytes = 4 * 1024 * 1024;
 const gatewayRoutes = new Set([
@@ -267,10 +267,10 @@ async function requestVoiceIntent(text) {
   }
 }
 
-async function synthesizeEdgeWav(text, voice, volume, lang = 'th-TH') {
+async function synthesizeEdgeWav(text, voice, volume) {
   const edgeTts = new EdgeTTS({
     voice,
-    lang,
+    lang: 'th-TH',
     timeout: 30000,
   });
   const mp3Chunks = [];
@@ -392,21 +392,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/tts/wifi-connected' && req.method === 'GET') {
     if (!authorizeDevice(req, res)) return;
-    wifiConnectedAudio ??= synthesizeEdgeWav('Wi-Fi connected', 'en-US-JennyNeural', 100, 'en-US')
-      .then(audio => {
-        if (!audio) throw new Error('Invalid Wi-Fi announcement audio');
-        return audio;
-      })
-      .catch(error => { wifiConnectedAudio = undefined; throw error; });
-    try {
-      const audio = await wifiConnectedAudio;
-      res.writeHead(200, {
-        'Content-Type': 'audio/wav', 'Content-Length': audio.length, 'Cache-Control': 'no-store',
-      });
-      return res.end(audio);
-    } catch {
-      return send(res, 502, { error: 'Wi-Fi announcement unavailable' });
-    }
+    res.writeHead(200, {
+      'Content-Type': 'audio/wav', 'Content-Length': wifiConnectedAudio.length, 'Cache-Control': 'no-store',
+    });
+    return res.end(wifiConnectedAudio);
   }
   if (url.pathname === '/api/tts/next' && req.method === 'GET') {
     if (!authorizeDevice(req, res)) return;
