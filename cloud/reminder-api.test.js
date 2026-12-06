@@ -9,11 +9,13 @@ function setup({
   token = '123:fake-token',
   chatId = '-100123',
   telegram = async () => Response.json({ ok: true }),
+  announce,
 } = {}) {
   const calls = [];
   const receive = createReminderApi({
     token,
     chatId,
+    announce,
     send: (res, status, body) => Object.assign(res, { status, body }),
     authorizeDevice: (req, res) => req.headers.authorization === 'Bearer test-device' ||
       (Object.assign(res, { status: 401 }), false),
@@ -68,14 +70,17 @@ test('blocks unauthenticated, malformed, oversized and unconfigured requests bef
 
 test('allows a retry when Telegram explicitly rejects the notification', async () => {
   let accepted = false;
+  const announcements = [];
   const { submit, calls } = setup({
     telegram: async () => Response.json({ ok: accepted }, { status: accepted ? 200 : 429 }),
+    announce: (kind) => { announcements.push(kind); },
   });
-  assert.equal(await submit(), 502);
+  const body = JSON.stringify({ eventId, kind: 'tank-empty' });
+  assert.equal(await submit(body), 502);
   accepted = true;
-  assert.equal(await submit(), 204);
-  assert.equal(await submit(), 204);
+  assert.deepEqual(await Promise.all([submit(body), submit(body)]), [204, 204]);
   assert.equal(calls.length, 2);
+  assert.deepEqual(announcements, ['tank-empty']);
 });
 
 test('sends the tank-empty and low-flow texts the gateway names and rejects unknown kinds', async () => {
@@ -87,4 +92,20 @@ test('sends the tank-empty and low-flow texts the gateway names and rejects unkn
   assert.equal(calls.length, 2);
   assert.match(calls[0].body.text, /แท้งก์หมด/);
   assert.match(calls[1].body.text, /ปั๊ม/);
+});
+
+test('announces each new alert once, even when the gateway retries', async () => {
+  const kinds = [];
+  const { submit } = setup({ announce: (kind) => { kinds.push(kind); } });
+  const body = JSON.stringify({ eventId: 'aabbccddeeff-7', kind: 'tank-empty' });
+  assert.equal(await submit(body), 204);
+  assert.equal(await submit(body), 204);
+  assert.deepEqual(kinds, ['tank-empty']);
+  assert.equal(await submit(JSON.stringify({ eventId: 'aabbccddeeff-8' })), 204);
+  assert.deepEqual(kinds, ['tank-empty', 'drink']);
+});
+
+test('a failing announcement does not fail the alert', async () => {
+  const { submit } = setup({ announce: () => { throw new Error('tts down'); } });
+  assert.equal(await submit(), 204);
 });
