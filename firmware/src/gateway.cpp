@@ -177,7 +177,7 @@ void updatePumpOutput() {
     case HydrationRefillKind::NoWeightGain: message = "weight gain too small"; break;
     case HydrationRefillKind::PulseLimit: message = "pulse limit reached"; break;
     case HydrationRefillKind::TankEmpty: message = "tank empty; refill stopped"; break;
-    case HydrationRefillKind::LowFlow: message = "pump flow too low twice; refill stopped"; break;
+    case HydrationRefillKind::LowFlow: message = "pump flow too low; refill stopped"; break;
   }
   gatewayLog("Hydration", "%s; pulse=%u weight=%.2f g delta=%.2f g target=%u mL age=%lu ms",
              message, report.pulse, report.weightG, report.weightG - report.startWeightG,
