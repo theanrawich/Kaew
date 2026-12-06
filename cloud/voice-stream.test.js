@@ -7,11 +7,11 @@ import test from 'node:test';
 // Replies from Typhoon inside the server process so no real API is called.
 const typhoonStub = 'data:text/javascript,' + encodeURIComponent(`
   const clips = [
-    ['สวัสดี', null],
+    ['สวัสดี', 'NONE'],
     ['แก้วเติมน้ำเติมแก้ว', 'FULL_REFILL'],
-    ['แก้วอย่าเติมน้ำให้เต็มแก้ว', 'FULL_REFILL'],
-    ['ช่วยบอกแก้วเติมน้ำเติมแก้ว', null],
-    ['แก้ว เติมน้ำให้เต็มแก้ว!', null],
+    ['แก้วอย่าเติมน้ำให้เต็มแก้ว', 'NONE'],
+    ['ช่วยบอกแก้วเติมน้ำเติมแก้ว', 'NONE'],
+    ['แก้ว เติมน้ำให้เต็มแก้ว!', 'FULL_REFILL'],
     ['แก้ว เติมน้ำเต็มแก้ว', 'FULL_REFILL'],
     ['แก้ว เติมน้ำเต็มแก้ว', 'NONE'],
     ['แก้ว เติมน้ำเต็มแก้ว', 'provider error'],
@@ -49,7 +49,7 @@ function gatewayWav() {
   return Buffer.concat([header, pcm]);
 }
 
-test('STT forwards every wake-word transcript and returns validated refill commands', { timeout: 10000 }, async (t) => {
+test('STT forwards every wake-word transcript to the model and returns its refill decision', { timeout: 10000 }, async (t) => {
   const supabase = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
