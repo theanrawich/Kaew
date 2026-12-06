@@ -511,10 +511,98 @@ async function loadHydrationLog() {
   }
 }
 
+const hydrationDailyCard = $('hydration-daily');
+const hydrationDailyForm = $('hydration-daily-form');
+const hydrationDailyGoal = $('hydration-daily-goal');
+const hydrationDailySummary = $('hydration-daily-summary');
+const hydrationDailyProgress = $('hydration-daily-progress');
+const hydrationDailySaveStatus = $('hydration-daily-save-status');
+const hydrationDailySubmit = hydrationDailyForm.querySelector('button');
+let hydrationDailyLoad;
+let hydrationDailySaving = false;
+
+function renderHydrationDaily({ total_today_ml: total, goal_today_ml: goal }, saved = false) {
+  const ml = (value) => value.toLocaleString('th-TH') + ' มล.';
+  const summary = goal == null
+    ? `ดื่มแล้วประมาณ ${ml(total)} · ตั้งเป้าเพื่อดูความคืบหน้า`
+    : `ดื่มแล้วประมาณ ${ml(total)} จาก ${ml(goal)} · ${total >= goal ? 'ถึงเป้าแล้ว' : `เหลือ ${ml(goal - total)}`}`;
+  if (hydrationDailySummary.textContent !== summary) hydrationDailySummary.textContent = summary;
+  hydrationDailyProgress.hidden = goal == null;
+  if (goal != null) {
+    hydrationDailyProgress.max = goal;
+    hydrationDailyProgress.value = Math.min(total, goal);
+  }
+  const draft = hydrationDailyGoal.value;
+  const hasDraft = draft !== hydrationDailyGoal.defaultValue;
+  hydrationDailyGoal.defaultValue = goal ?? '';
+  hydrationDailyGoal.value = hasDraft && !saved ? draft : hydrationDailyGoal.defaultValue;
+  hydrationDailyForm.hidden = false;
+}
+
+async function loadHydrationDaily() {
+  if (hydrationDailyCard.hidden || hydrationDailyLoad || hydrationDailySaving) return;
+  hydrationDailyLoad = new AbortController();
+  const { signal } = hydrationDailyLoad;
+  const timeout = setTimeout(() => hydrationDailyLoad.abort(new DOMException('Request timed out', 'TimeoutError')), 6500);
+  try {
+    const response = await fetch('/api/hydration/daily', { signal });
+    if (signal.aborted) return;
+    if (response.status === 403) {
+      hydrationDailyCard.hidden = true;
+      return;
+    }
+    if (!response.ok) throw new Error('Daily hydration unavailable');
+    const progress = await response.json();
+    if (!signal.aborted) renderHydrationDaily(progress);
+  } catch {
+    if (signal.reason?.name !== 'AbortError') {
+      hydrationDailySummary.textContent = 'โหลดความคืบหน้าไม่สำเร็จ';
+      hydrationDailyProgress.hidden = true;
+    }
+  } finally {
+    clearTimeout(timeout);
+    hydrationDailyLoad = undefined;
+  }
+}
+
+hydrationDailyForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (hydrationDailySaving) return;
+  hydrationDailySaving = true;
+  hydrationDailyLoad?.abort();
+  hydrationDailyGoal.readOnly = true;
+  hydrationDailySubmit.disabled = true;
+  hydrationDailySaveStatus.textContent = 'กำลังบันทึกเป้า…';
+  try {
+    const response = await fetch('/api/hydration/daily', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goal_today_ml: hydrationDailyGoal.valueAsNumber }),
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!response.ok) {
+      const details = await response.json().catch(() => null);
+      hydrationDailySaveStatus.textContent = details?.error || 'บันทึกเป้าไม่สำเร็จ';
+      return;
+    }
+    renderHydrationDaily(await response.json(), true);
+    hydrationDailySaveStatus.textContent = 'บันทึกเป้าแล้ว';
+  } catch {
+    hydrationDailySaveStatus.textContent = 'บันทึกเป้าไม่สำเร็จ';
+  } finally {
+    hydrationDailyGoal.readOnly = false;
+    hydrationDailySubmit.disabled = false;
+    hydrationDailySaving = false;
+  }
+});
+
 let currentView = 'dashboard';
 setInterval(() => {
   if (currentView === 'actuator' && !document.hidden) loadHydrationLog();
 }, 5000);
+setInterval(() => {
+  if (currentView === 'dashboard' && !document.hidden) loadHydrationDaily();
+}, 15000);
 function navigate(view) {
   const nextView = ['dashboard', 'sensor', 'voice', 'tts', 'management', 'actuator', 'body-data'].includes(view) ? view : 'dashboard';
   if (currentView === 'actuator' && nextView !== 'actuator') releaseWater();
@@ -523,6 +611,7 @@ function navigate(view) {
   $('crumb').textContent = nextView === 'tts' ? 'Text To Speech' : nextView === 'management' ? 'Data Management' : nextView === 'body-data' ? 'น้ำหนัก / ส่วนสูง' : nextView[0].toUpperCase() + nextView.slice(1);
   document.querySelectorAll('.nav-link').forEach((link) => link.classList.toggle('active', link.dataset.view === nextView));
   syncVoicePolling(nextView === 'voice');
+  if (nextView === 'dashboard') loadHydrationDaily();
   if (nextView === 'sensor') openSensorHistory();
   if (nextView === 'actuator') loadHydrationLog();
   if (nextView === 'body-data' && !bodyDataLoaded && !bodyDataBusy) loadBodyData();
@@ -691,6 +780,7 @@ window.addEventListener('blur', () => releaseWater());
 window.addEventListener('pagehide', releaseWater);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) releaseWater();
+  else if (currentView === 'dashboard') loadHydrationDaily();
 });
 document.querySelectorAll('[data-view]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); navigate(link.dataset.view); history.replaceState(null, '', link.dataset.view === 'voice' ? '/voice' : link.dataset.view === 'tts' ? '/tts' : `/#${link.dataset.view}`); }));
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => { navigate(button.dataset.go); history.replaceState(null, '', `/#${button.dataset.go}`); }));

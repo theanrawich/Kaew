@@ -1,9 +1,12 @@
 #pragma once
 
 #include "hydration_cycle.h"
+#include "hydration_event_id.h"
 #include "sensor_publisher.h"
 
 #if __has_include("gateway_wifi.h")
+#include <esp_random.h>
+
 struct HydrationReply {
   uint32_t id;
   uint8_t reminderMinutes;
@@ -12,8 +15,14 @@ struct HydrationReply {
 
 inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWaterMl,
                                      HydrationReply& reply) {
-  char eventId[34];
-  formatReadingId(event.id, eventId);
+  // The hydration sequence starts over on reboot. Keep the wire ID unique across boots.
+  static const uint64_t bootNonce = [] {
+    uint64_t nonce;
+    esp_fill_random(&nonce, sizeof(nonce));
+    return nonce;
+  }();
+  char eventId[49];
+  formatHydrationEventId(ESP.getEfuseMac(), bootNonce, event.id, eventId);
   JsonDocument body;
   body["eventId"] = eventId;
   body["require_profile"] = true;

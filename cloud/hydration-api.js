@@ -7,7 +7,7 @@ function integerBetween(value, min, max) {
 
 export function createHydrationApi({
   token, profileUserId, supabaseUrl, supabaseKey, authorizeDevice, readBody, send,
-  request = fetch, recordDecision,
+  request = fetch, recordDecision, dailyProgress,
 }) {
   async function loadProfile() {
     if (!supabaseKey || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(profileUserId ?? '')) return null;
@@ -28,11 +28,7 @@ export function createHydrationApi({
 
   return async function hydrationDecision(req, res) {
     if (!authorizeDevice(req, res)) return;
-    if (!token) {
-      const error = 'Typhoon is not configured';
-      recordDecision?.({ timestamp: new Date().toISOString(), status: 503, error });
-      return send(res, 503, { error });
-    }
+    const timestamp = new Date().toISOString();
 
     let event;
     try {
@@ -62,7 +58,6 @@ export function createHydrationApi({
       first_placement, estimated_drunk_ml, water_left_ml, max_water_ml, minutes_since_previous_drink,
       local_time, total_today_ml, goal_today_ml,
     };
-    const timestamp = new Date().toISOString();
     const startedAt = performance.now();
     const record = (status, outcome) => recordDecision?.({
       eventId, timestamp, ...input, status, duration_ms: Math.round(performance.now() - startedAt), ...outcome,
@@ -72,11 +67,17 @@ export function createHydrationApi({
       return send(res, status, { error });
     };
 
-    let profile;
-    if (profileUserId || event.require_profile === true) {
-      profile = await loadProfile().catch(() => null);
-      if (!profile) return fail(503, 'Gateway profile is unavailable');
-    }
+    const requiresProfile = profileUserId || event.require_profile === true;
+    const [profile, progress] = await Promise.all([
+      token && requiresProfile ? loadProfile().catch(() => null) : null,
+      dailyProgress?.(first_placement ? undefined : { eventId, estimated_drunk_ml, timestamp }),
+    ]);
+    if (!token) return fail(503, 'Typhoon is not configured');
+    if (requiresProfile && !profile) return fail(503, 'Gateway profile is unavailable');
+    const guidance = progress ? {
+      total_today_ml: progress.total_today_ml,
+      goal_today_ml: progress.goal_today_ml ?? undefined,
+    } : {};
     const profileInstructions = profile
       ? ' Use the body weight and height as context for an ordinary serving and reminder within the device limits. Do not infer medical needs or prescribe daily fluid intake.'
       : '';
@@ -92,7 +93,7 @@ export function createHydrationApi({
           max_tokens: 80,
           messages: [
             { role: 'system', content: 'Recommend the next reminder and how much water should be in the cup. Return a JSON object with exactly two integer fields: remind_in_minutes (15 to 90) and target_water_ml (0 to max_water_ml). The target is the desired total in the cup after any refill. When first_placement is true, choose a modest initial serving using the water already in the cup; estimated_drunk_ml is zero because no drink has been measured yet. Otherwise use a modest serving similar to the most recent drink when the context gives no reason for a larger one. If the cup already holds enough for another drink, keep the target close to the current amount. Treat max_water_ml as a headroom limit. If the current amount is already above it, use max_water_ml as the target so the device adds zero water. Use available time and daily progress to adjust the reminder. Output JSON only.' + profileInstructions },
-            { role: 'user', content: JSON.stringify({ ...input, ...profile }) },
+            { role: 'user', content: JSON.stringify({ ...input, ...guidance, ...profile }) },
           ],
         }),
       });

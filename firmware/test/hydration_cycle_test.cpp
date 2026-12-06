@@ -1,7 +1,9 @@
 #include "hydration_cycle.h"
+#include "hydration_event_id.h"
 #include "drink_reminder.h"
 
 #include <cassert>
+#include <cstring>
 
 namespace {
 constexpr HydrationSettings settings{200, 250, 30, 4, 8, 1200, 4000, 5, 0};
@@ -19,6 +21,16 @@ void lift(HydrationCycle& cycle, uint32_t at) {
 }  // namespace
 
 int main() {
+  char firstBoot[49];
+  char secondBoot[49];
+  char retry[49];
+  formatHydrationEventId(0x112233445566, 0xabcd, 2, firstBoot);
+  formatHydrationEventId(0x112233445566, 0xef01, 2, secondBoot);
+  formatHydrationEventId(0x112233445566, 0xabcd, 2, retry);
+  assert(std::strcmp(firstBoot, "112233445566-000000000000abcd-00000002") == 0);
+  assert(std::strcmp(firstBoot, secondBoot) != 0);
+  assert(std::strcmp(firstBoot, retry) == 0);
+
   HydrationCycle cycle(settings);
   stable(cycle, 200, 0);
   assert(cycle.pending());

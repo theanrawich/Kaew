@@ -4,6 +4,7 @@ import { createBodyDataApi } from './body-data-api.js';
 import { createSensorApi } from './sensor-api.js';
 import { createReminderApi } from './reminder-api.js';
 import { createHydrationApi } from './hydration-api.js';
+import { createHydrationDaily } from './hydration-daily.js';
 import { handleLogin, handleLogout, redirectToLogin, sameOrigin, webSession } from './web-auth.js';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
@@ -193,14 +194,23 @@ const receiveReminder = createReminderApi({
 });
 
 const hydrationHistory = [];
+const profileUserId = process.env.KAEW_GATEWAY_PROFILE_USER_ID?.trim();
+const hydrationDaily = createHydrationDaily({
+  profileUserId,
+  supabaseUrl: process.env.SUPABASE_URL,
+  supabaseKey: process.env.SUPABASE_SECRET_KEY,
+  send,
+  readBody,
+});
 const receiveHydrationEvent = createHydrationApi({
   token: process.env.TYPHOON_API_KEY?.trim(),
-  profileUserId: process.env.KAEW_GATEWAY_PROFILE_USER_ID?.trim(),
+  profileUserId,
   supabaseUrl: process.env.SUPABASE_URL,
   supabaseKey: process.env.SUPABASE_SECRET_KEY,
   send,
   readBody,
   authorizeDevice,
+  dailyProgress: hydrationDaily.readForDecision,
   recordDecision(entry) {
     hydrationHistory.unshift(entry);
     if (hydrationHistory.length > 30) hydrationHistory.pop();
@@ -342,6 +352,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/hydration/history' && req.method === 'GET') {
       return send(res, 200, hydrationHistory);
+    }
+    if (url.pathname === '/api/hydration/daily' && (req.method === 'GET' || isPost)) {
+      return hydrationDaily.handle(req, res, session);
     }
     if (url.pathname === '/api/sensors/events' && req.method === 'GET') {
       session.streams.add(res);

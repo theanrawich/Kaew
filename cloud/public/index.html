@@ -13,6 +13,18 @@
     <section class="page" id="dashboard-view">
       <div class="heading"><div><div class="eyebrow">ภาพรวมอุปกรณ์</div><h1>Dashboard<span>.</span></h1><p>ติดตามข้อมูลจากอุปกรณ์ของคุณแบบเรียลไทม์</p></div></div>
       <div class="hero"><div class="hero-copy"><div class="hero-kicker"><i></i> SENSOR NETWORK</div><h2>ข้อมูลของคุณ<br>พร้อมใช้งานแล้ว</h2><p>เชื่อมต่ออุปกรณ์เพื่อเริ่มรับข้อมูลจากเซนเซอร์</p><button class="primary" data-go="sensor">ดูข้อมูล Sensor <span>→</span></button></div><div class="hero-art"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="core"><span>⌁</span></div><div class="float-card card-top"><i></i> HX711 <b>sensor</b></div><div class="spark s1">✳</div><div class="spark s2">✳</div></div></div>
+      <section class="panel hydration-daily" id="hydration-daily" aria-labelledby="hydration-daily-title">
+        <div class="panel-heading">
+          <div><h3 id="hydration-daily-title">เป้าดื่มน้ำรายวัน</h3><p>รวมปริมาณที่บันทึกจากแก้ว Kaew ในแต่ละวันตามเวลาไทย</p></div>
+        </div>
+        <p id="hydration-daily-summary" class="hydration-daily-summary" role="status">กำลังโหลดความคืบหน้า…</p>
+        <progress id="hydration-daily-progress" aria-label="ความคืบหน้าเทียบกับเป้าดื่มน้ำรายวัน" hidden></progress>
+        <form id="hydration-daily-form" class="hydration-daily-form" hidden>
+          <label class="body-data-field" for="hydration-daily-goal"><span>เป้าต่อวัน</span><span class="body-data-input"><input id="hydration-daily-goal" type="number" inputmode="numeric" min="1" max="50000" step="1" required><span>มล.</span></span></label>
+          <button type="submit" class="primary">บันทึกเป้า</button>
+        </form>
+        <p id="hydration-daily-save-status" class="hydration-daily-save-status" role="status"></p>
+      </section>
       <div class="section-title"><div><h3>สรุปสถานะ</h3><p>สถานะล่าสุดของระบบเซนเซอร์</p></div><span class="today">TODAY</span></div>
       <div class="stats"><article class="stat-card"><div class="stat-top"><span>ค่าล่าสุด</span><span class="stat-icon lavender">⌁</span></div><div class="stat-value" id="dash-value">— <small>raw</small></div><div class="stat-foot" id="dash-time">รอข้อมูลจากเซนเซอร์</div></article><article class="stat-card"><div class="stat-top"><span>อุปกรณ์</span><span class="stat-icon mint">⌑</span></div><div class="stat-value" id="device-count">0 <small>ตัว</small></div><div class="stat-foot" id="device-status" aria-live="polite">รอข้อมูลจากอุปกรณ์</div></article><article class="stat-card"><div class="stat-top"><span>ข้อมูลเซนเซอร์</span><span class="stat-icon peach">▤</span></div><div class="stat-value" id="reading-count">0 <small>ครั้ง</small></div><div class="stat-foot">จำนวนรายการที่บันทึกใน Supabase</div></article></div>
       <div class="bottom-grid"><article class="panel recent"><div class="panel-heading"><div><h3>ข้อมูลล่าสุด</h3><p>รายการที่เซนเซอร์ส่งเข้ามา</p></div><button class="text-button" data-go="sensor">ดูทั้งหมด →</button></div><div class="table-wrap"><table><thead><tr><th>อุปกรณ์</th><th>ค่า</th><th>หน่วย</th><th>เวลาที่ได้รับ</th></tr></thead><tbody id="recent-body"><tr><td colspan="4" class="empty">ยังไม่มีข้อมูล · รอการเชื่อมต่อเซนเซอร์</td></tr></tbody></table></div></article><article class="panel connection">

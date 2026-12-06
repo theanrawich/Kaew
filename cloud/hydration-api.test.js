@@ -141,3 +141,38 @@ test('skips AI when a required device profile is missing', async () => {
   const api = fixture(() => assert.fail('provider should not be called'));
   assert.equal((await api({ ...event, require_profile: true }, {})).status, 503);
 });
+
+test('counts a validated drink even when the AI is unavailable', async () => {
+  const measured = [];
+  const api = fixture(() => assert.fail('provider should not be called'), {
+    token: '',
+    dailyProgress: async (drink) => measured.push(drink),
+  });
+  assert.equal((await api(event, {})).status, 503);
+  assert.equal((await api({ ...event, estimated_drunk_ml: -1 }, {})).status, 400);
+  await api(event, { unauthorized: true });
+  assert.equal(measured.length, 1);
+  assert.deepEqual(measured[0], {
+    eventId: event.eventId, estimated_drunk_ml: 90, timestamp: measured[0].timestamp,
+  });
+  assert.ok(Number.isFinite(Date.parse(measured[0].timestamp)));
+});
+
+test('forwards recorded daily progress to AI and never records a first placement as a drink', async () => {
+  const api = fixture(async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    const input = JSON.parse(messages[1].content);
+    assert.equal(input.total_today_ml, 150);
+    assert.equal(input.goal_today_ml, 1200);
+    return completion('{"remind_in_minutes":20,"target_water_ml":150}');
+  }, {
+    dailyProgress: async (drink) => {
+      assert.equal(drink, undefined);
+      return { total_today_ml: 150, goal_today_ml: 1200 };
+    },
+  });
+  assert.equal((await api({
+    eventId: 'initial', first_placement: true, estimated_drunk_ml: 0,
+    water_left_ml: 0, max_water_ml: 190,
+  }, {})).status, 200);
+});

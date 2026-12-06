@@ -6,12 +6,24 @@ import test from 'node:test';
 
 test('Kaew requires a Supabase login for pages, data and web controls', async (t) => {
   const measurements = new Map();
+  const drinks = new Map();
+  let dailyGoal = null;
   const accounts = new Map([
     ['admin', 'ad122c01-a5d3-46e0-95f9-c455b5234911'],
     ['second', '2bfc72f2-32de-4e63-816e-981ed33814b1'],
   ]);
   const supabase = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/rest/v1/rpc/kaew_hydration_daily') {
+      assert.equal(req.headers.apikey, 'test-secret-key');
+      const { owner_id, new_goal_ml, drink_event_id, drink_ml } = await new Response(req).json();
+      assert.equal(owner_id, accounts.get('admin'));
+      if (new_goal_ml !== undefined) dailyGoal = new_goal_ml;
+      if (drink_event_id && !drinks.has(drink_event_id)) drinks.set(drink_event_id, drink_ml);
+      const total = [...drinks.values()].reduce((sum, ml) => sum + ml, 0);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ date: '2026-12-06', total_today_ml: total, goal_today_ml: dailyGoal }));
+    }
     if (url.pathname === '/rest/v1/kaew_body_measurements') {
       assert.equal(req.headers.apikey, 'test-publishable-key');
       const owner = req.headers.authorization?.slice('Bearer token-'.length);
@@ -51,7 +63,10 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
       RENDER_EXTERNAL_URL: 'https://kaew-cloud.onrender.com',
       SUPABASE_URL: 'http://127.0.0.1:' + supabase.address().port,
       SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
+      SUPABASE_SECRET_KEY: 'test-secret-key',
       KAEW_DEVICE_TOKEN: 'test-gateway-token',
+      KAEW_GATEWAY_PROFILE_USER_ID: accounts.get('admin'),
+      TYPHOON_API_KEY: '',
     },
   });
   const exited = once(server, 'exit');
@@ -63,6 +78,7 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   const origin = 'http://127.0.0.1:' + /listening on (\d+)/.exec(output.toString())[1];
   const request = (path, options) => fetch(origin + path, { redirect: 'manual', ...options });
   const diagram = '/archify/kaew.html';
+  const hydrationDailyPath = '/api/hydration/daily';
 
   assert.equal((await request('/')).headers.get('location'), '/login');
   assert.equal((await request(diagram)).headers.get('location'), '/login?next=%2Farchify%2Fkaew.html');
@@ -77,6 +93,8 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   const gateway = { Authorization: 'Bearer test-gateway-token' };
   assert.equal((await request('/api/tts/next', { headers: gateway })).status, 204);
   assert.equal((await request('/api/voice', { headers: gateway })).status, 401);
+  assert.equal((await request(hydrationDailyPath, { headers: gateway })).status, 401);
+  assert.equal((await request(hydrationDailyPath, { method: 'POST' })).status, 401);
   assert.match(await (await request('/login')).text(), /autocomplete="current-password"/);
 
   const login = (password, from = 'https://kaew-cloud.onrender.com', next = diagram, username = 'ADMIN') =>
@@ -95,6 +113,24 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   assert.match(setCookie, /HttpOnly; SameSite=Lax; Secure/);
   const headers = { Cookie: setCookie.split(';')[0], Origin: 'https://kaew-cloud.onrender.com' };
   assert.equal((await request(diagram, { headers })).status, 200);
+  assert.match(await (await request('/', { headers })).text(), /id="hydration-daily-form"/);
+  const saveGoal = (origin) => request(hydrationDailyPath, {
+    method: 'POST',
+    headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ goal_today_ml: 1200 }),
+  });
+  assert.equal((await saveGoal('https://other.example')).status, 403);
+  assert.equal((await saveGoal(headers.Origin)).status, 200);
+  const drink = () => request('/api/hydration/decision', {
+    method: 'POST',
+    headers: { ...gateway, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventId: 'drink-123', estimated_drunk_ml: 90, water_left_ml: 60, max_water_ml: 190 }),
+  });
+  assert.equal((await drink()).status, 503);
+  assert.equal((await drink()).status, 503);
+  assert.deepEqual(await (await request(hydrationDailyPath, { headers })).json(), {
+    date: '2026-12-06', total_today_ml: 90, goal_today_ml: 1200,
+  });
   assert.equal((await request('/api/voice', { headers })).status, 200);
   assert.equal((await request('/api/tts/next', { headers })).status, 401);
   assert.equal((await request('/api/actuator/commands', {
@@ -119,5 +155,6 @@ test('Kaew requires a Supabase login for pages, data and web controls', async (t
   assert.equal(second.status, 303);
   const secondHeaders = { Cookie: second.headers.get('set-cookie').split(';')[0] };
   assert.equal(await (await request(bodyDataPath, { headers: secondHeaders })).json(), null);
+  assert.equal((await request(hydrationDailyPath, { headers: secondHeaders })).status, 403);
   assert.equal((await request('/api/voice', { headers })).status, 401);
 });
