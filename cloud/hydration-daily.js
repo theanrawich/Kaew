@@ -1,3 +1,11 @@
+// Bounds the website may set for the AI's next-reminder choice. The Gateway enforces the same.
+export const reminderLimits = { min: 5, max: 180 };
+export const defaultReminderRange = { min: 15, max: 90 };
+
+export function reminderMinutes(value) {
+  return Number.isInteger(value) && value >= reminderLimits.min && value <= reminderLimits.max;
+}
+
 export function createHydrationDaily({ profileUserId, supabaseUrl, supabaseKey, readBody, send, request = fetch }) {
   const pairedUser = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(profileUserId ?? '')
     ? profileUserId.toLowerCase()
@@ -43,19 +51,32 @@ export function createHydrationDaily({ profileUserId, supabaseUrl, supabaseKey, 
         return send(res, 403, { error: 'เป้าดื่มน้ำเปิดให้ใช้ในบัญชีที่จับคู่กับแก้ว Kaew' });
       }
 
-      let goal;
+      const update = {};
       if (req.method === 'POST') {
+        let body;
         try {
-          goal = JSON.parse((await readBody(req, 256)).toString('utf8'))?.goal_today_ml;
+          body = JSON.parse((await readBody(req, 256)).toString('utf8'));
         } catch (error) {
-          return send(res, error instanceof RangeError ? 413 : 400, { error: 'อ่านเป้าดื่มน้ำไม่สำเร็จ' });
+          return send(res, error instanceof RangeError ? 413 : 400, { error: 'อ่านการตั้งค่าไม่สำเร็จ' });
         }
-        if (!Number.isInteger(goal) || goal < 1 || goal > 50000) {
+        const { goal_today_ml: goal, reminder_min_minutes: min, reminder_max_minutes: max } = body ?? {};
+        const hasRange = min !== undefined || max !== undefined;
+        if (goal === undefined && !hasRange) {
+          return send(res, 400, { error: 'ไม่มีค่าที่จะบันทึก' });
+        }
+        if (goal !== undefined && (!Number.isInteger(goal) || goal < 1 || goal > 50000)) {
           return send(res, 400, { error: 'กรอกเป้าดื่มน้ำเป็นจำนวนเต็มระหว่าง 1 ถึง 50,000 มล.' });
         }
+        if (hasRange && !(reminderMinutes(min) && reminderMinutes(max) && min <= max)) {
+          return send(res, 400, {
+            error: `กรอกเวลาเตือนเป็นนาทีเต็มระหว่าง ${reminderLimits.min} ถึง ${reminderLimits.max} และเร็วสุดต้องไม่เกินช้าสุด`,
+          });
+        }
+        if (goal !== undefined) update.new_goal_ml = goal;
+        if (hasRange) Object.assign(update, { new_reminder_min: min, new_reminder_max: max });
       }
       try {
-        return send(res, 200, await progress({ new_goal_ml: goal }));
+        return send(res, 200, await progress(req.method === 'POST' ? update : undefined));
       } catch {
         return send(res, 503, { error: 'ฐานข้อมูลเป้าดื่มน้ำยังไม่พร้อมใช้งาน' });
       }

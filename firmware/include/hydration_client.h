@@ -11,6 +11,7 @@ struct HydrationReply {
   uint32_t id;
   uint8_t reminderMinutes;
   uint16_t targetWaterMl;
+  uint8_t fallbackMinutes;  // 0 when the cloud could not read the user's range
 };
 
 inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWaterMl,
@@ -79,9 +80,11 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   }
   const unsigned minutes = result["remind_in_minutes"];
   const unsigned targetMl = result["target_water_ml"];
-  if (minutes < 15 || minutes > 90 || targetMl > maxWaterMl) return false;
+  if (!HydrationCycle::validReminderMinutes(minutes) || targetMl > maxWaterMl) return false;
+  const unsigned fallback = result["fallback_minutes"].is<unsigned>() ? result["fallback_minutes"].as<unsigned>() : 0;
 
-  reply = {event.id, static_cast<uint8_t>(minutes), static_cast<uint16_t>(targetMl)};
+  reply = {event.id, static_cast<uint8_t>(minutes), static_cast<uint16_t>(targetMl),
+           static_cast<uint8_t>(HydrationCycle::validReminderMinutes(fallback) ? fallback : 0)};
   return true;
 }
 #endif

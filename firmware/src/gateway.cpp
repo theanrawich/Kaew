@@ -222,7 +222,8 @@ void updateHydration() {
   online = hydrationRequests && cloudUploadReady();
   HydrationReply reply;
   if (hydrationReplies && xQueueReceive(hydrationReplies, &reply, 0) == pdPASS) {
-    const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now);
+    const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now,
+                                              reply.fallbackMinutes);
     if (minutes) {
       reminder.setCycleMinutes(minutes);
       gatewayLog("Hydration", "Typhoon: %u min, target %u mL",

@@ -15,13 +15,15 @@
       <div class="hero"><div class="hero-copy"><div class="hero-kicker"><i></i> SENSOR NETWORK</div><h2>ข้อมูลของคุณ<br>พร้อมใช้งานแล้ว</h2><p>เชื่อมต่ออุปกรณ์เพื่อเริ่มรับข้อมูลจากเซนเซอร์</p><button class="primary" data-go="sensor">ดูข้อมูล Sensor <span>→</span></button></div><div class="hero-art"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="core"><span>⌁</span></div><div class="float-card card-top"><i></i> HX711 <b>sensor</b></div><div class="spark s1">✳</div><div class="spark s2">✳</div></div></div>
       <section class="panel hydration-daily" id="hydration-daily" aria-labelledby="hydration-daily-title">
         <div class="panel-heading">
-          <div><h3 id="hydration-daily-title">เป้าดื่มน้ำรายวัน</h3><p>รวมปริมาณที่บันทึกจากแก้ว Kaew ในแต่ละวันตามเวลาไทย</p></div>
+          <div><h3 id="hydration-daily-title">เป้าดื่มน้ำรายวัน</h3><p>รวมปริมาณที่บันทึกจากแก้ว Kaew ในแต่ละวันตามเวลาไทย และช่วงเวลาที่ AI ตั้งเตือนครั้งถัดไปได้</p></div>
         </div>
         <p id="hydration-daily-summary" class="hydration-daily-summary" role="status">กำลังโหลดความคืบหน้า…</p>
         <progress id="hydration-daily-progress" aria-label="ความคืบหน้าเทียบกับเป้าดื่มน้ำรายวัน" hidden></progress>
         <form id="hydration-daily-form" class="hydration-daily-form" hidden>
-          <label class="body-data-field" for="hydration-daily-goal"><span>เป้าต่อวัน</span><span class="body-data-input"><input id="hydration-daily-goal" type="number" inputmode="numeric" min="1" max="50000" step="1" required><span>มล.</span></span></label>
-          <button type="submit" class="primary">บันทึกเป้า</button>
+          <label class="body-data-field" for="hydration-daily-goal"><span>เป้าต่อวัน</span><span class="body-data-input"><input id="hydration-daily-goal" type="number" inputmode="numeric" min="1" max="50000" step="1"><span>มล.</span></span></label>
+          <label class="body-data-field" for="reminder-min"><span>AI เตือนเร็วสุด</span><span class="body-data-input"><input id="reminder-min" type="number" inputmode="numeric" min="5" max="180" step="1" required><span>นาที</span></span></label>
+          <label class="body-data-field" for="reminder-max"><span>AI เตือนช้าสุด</span><span class="body-data-input"><input id="reminder-max" type="number" inputmode="numeric" min="5" max="180" step="1" required><span>นาที</span></span></label>
+          <button type="submit" class="primary">บันทึก</button>
         </form>
         <p id="hydration-daily-save-status" class="hydration-daily-save-status" role="status"></p>
       </section>

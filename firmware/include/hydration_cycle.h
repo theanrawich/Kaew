@@ -44,6 +44,12 @@ public:
   static constexpr uint32_t responseWindowMs = 15000;
   // The node reports the tank level about every 500 ms; older data counts as dry.
   static constexpr uint32_t maxTankLevelAgeMs = 3000;
+  // Matches the reminder range the website may set; the cloud keeps the AI inside the user's choice.
+  static constexpr unsigned minReminderMinutes = 5;
+  static constexpr unsigned maxReminderMinutes = 180;
+  static constexpr bool validReminderMinutes(unsigned minutes) {
+    return minutes >= minReminderMinutes && minutes <= maxReminderMinutes;
+  }
 
   explicit HydrationCycle(HydrationSettings settings) : settings(settings) {}
 
@@ -144,10 +150,12 @@ public:
     return haveTankLevel && (!tankWet || now - tankLevelAt > maxTankLevelAgeMs);
   }
 
-  uint8_t resolve(uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now) {
+  // fallback is the offline reminder the cloud derived from the user's range; 0 keeps the current one.
+  uint8_t resolve(uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now, unsigned fallback = 0) {
     expireSample(now);
     if (!pending() || id != activeEvent.id || now - activeEvent.startedAt >= responseWindowMs ||
-        minutes < 15 || minutes > 90 || targetMl > settings.maxWaterMl) return 0;
+        !validReminderMinutes(minutes) || targetMl > settings.maxWaterMl) return 0;
+    if (validReminderMinutes(fallback)) fallbackMinutes = static_cast<uint8_t>(fallback);
     return apply(minutes, targetMl, now);
   }
 
@@ -157,7 +165,7 @@ public:
     updateRefill(now);
     if (!pending()) return 0;
     if (!canUseProvider || now - activeEvent.startedAt >= responseWindowMs) {
-      return apply(20, 0, now);
+      return apply(fallbackMinutes, 0, now);
     }
     return 0;
   }
@@ -291,6 +299,7 @@ private:
   uint32_t phaseStartedAt = 0;
   uint32_t pulseDurationMs = 0;
   uint16_t pumpTargetMl = 0;
+  uint8_t fallbackMinutes = 20;
   float weightG = 0;
   float pulseStartWeightG = 0;
   float baselineG = 0;
