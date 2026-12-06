@@ -488,7 +488,7 @@ async function loadHydrationLog() {
       const row = document.createElement('tr');
       const round = entry.eventId ? formatTime(entry.timestamp) + '\n' + entry.eventId : formatTime(entry.timestamp);
       const input = entry.eventId ? [
-        entry.first_placement ? 'วางแก้วครั้งแรก' : `ดื่ม ~${entry.estimated_drunk_ml} มล.`,
+        entry.first_placement ? 'วางแก้วครั้งแรก' : entry.no_drink ? 'ยกแก้วแต่ไม่ได้ดื่ม' : `ดื่ม ~${entry.estimated_drunk_ml} มล.`,
         `เหลือ ${entry.water_left_ml} มล. · เพดาน ${entry.max_water_ml} มล.`,
         entry.minutes_since_previous_drink == null ? null : `ดื่มครั้งก่อน ${entry.minutes_since_previous_drink} นาทีที่แล้ว`,
         entry.local_time ? `เวลาอุปกรณ์ ${entry.local_time}` : null,
