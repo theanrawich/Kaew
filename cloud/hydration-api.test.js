@@ -131,6 +131,20 @@ test('records validated decision inputs and results without exposing upstream co
   ]);
 });
 
+test('keeps the reminder but adds no water while automatic refill is off', async () => {
+  const entries = [];
+  const api = fixture(async () => completion('{"remind_in_minutes":25,"target_water_ml":150}'), {
+    autoRefillEnabled: () => false,
+    recordDecision: entry => entries.push(entry),
+  });
+  const result = await api(event, {});
+  assert.equal(result.status, 200);
+  assert.equal(result.body.remind_in_minutes, 25);
+  assert.equal(result.body.target_water_ml, 0);
+  assert.equal(entries[0].target_water_ml, 0);
+  assert.equal(entries[0].ai_target_water_ml, 150);
+});
+
 test('sends only the configured profile measurements to Typhoon and keeps them out of history', async () => {
   const profileUserId = '11111111-1111-4111-8111-111111111111';
   const entries = [];

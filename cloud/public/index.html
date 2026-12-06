@@ -27,6 +27,13 @@
         </form>
         <p id="hydration-daily-save-status" class="hydration-daily-save-status" role="status"></p>
       </section>
+      <section class="panel auto-refill" aria-labelledby="auto-refill-title">
+        <div class="panel-heading">
+          <div><h3 id="auto-refill-title">เติมน้ำอัตโนมัติโดย AI</h3><p>ปิดเพื่อทดสอบ: AI ยังตั้งเวลาเตือนตามปกติ แต่จะไม่สั่งให้ปั๊มเติมน้ำ (คำสั่งเสียงยังใช้ได้) ค่านี้กลับเป็นเปิดเมื่อเซิร์ฟเวอร์รีสตาร์ท</p></div>
+          <button type="button" id="auto-refill-toggle" class="primary" disabled>กำลังโหลด…</button>
+        </div>
+        <p id="auto-refill-status" class="hydration-daily-save-status" role="status"></p>
+      </section>
       <div class="section-title"><div><h3>สรุปสถานะ</h3><p>สถานะล่าสุดของระบบเซนเซอร์</p></div><span class="today">TODAY</span></div>
       <div class="stats"><article class="stat-card"><div class="stat-top"><span>ค่าล่าสุด</span><span class="stat-icon lavender">⌁</span></div><div class="stat-value" id="dash-value">— <small>raw</small></div><div class="stat-foot" id="dash-time">รอข้อมูลจากเซนเซอร์</div></article><article class="stat-card"><div class="stat-top"><span>อุปกรณ์</span><span class="stat-icon mint">⌑</span></div><div class="stat-value" id="device-count">0 <small>ตัว</small></div><div class="stat-foot" id="device-status" aria-live="polite">รอข้อมูลจากอุปกรณ์</div></article><article class="stat-card"><div class="stat-top"><span>ข้อมูลเซนเซอร์</span><span class="stat-icon peach">▤</span></div><div class="stat-value" id="reading-count">0 <small>ครั้ง</small></div><div class="stat-foot">จำนวนรายการที่บันทึกใน Supabase</div></article></div>
       <div class="bottom-grid"><article class="panel recent"><div class="panel-heading"><div><h3>ข้อมูลล่าสุด</h3><p>รายการที่เซนเซอร์ส่งเข้ามา</p></div><button class="text-button" data-go="sensor">ดูทั้งหมด →</button></div><div class="table-wrap"><table><thead><tr><th>อุปกรณ์</th><th>ค่า</th><th>หน่วย</th><th>เวลาที่ได้รับ</th></tr></thead><tbody id="recent-body"><tr><td colspan="4" class="empty">ยังไม่มีข้อมูล · รอการเชื่อมต่อเซนเซอร์</td></tr></tbody></table></div></article><article class="panel connection">
