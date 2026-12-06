@@ -31,7 +31,7 @@ public:
     cupOnScale = seenOnScale;
 
     if (cupOnScale) {
-      durationMs.store(defaultDurationMs);
+      durationMs.store(defaultDurationMs.load());
       if (state() == ReminderState::Idle) begin(ReminderState::Counting, nowMs);
     } else {
       begin(ReminderState::Idle, nowMs);  // Lifting resets the countdown and stops the alarm.
@@ -50,6 +50,8 @@ public:
   void setCycleMinutes(uint8_t minutes) {
     if (state() == ReminderState::Counting) durationMs.store(minutes * 60000UL);
   }
+  // The countdown a newly placed cup starts with, until the AI picks one.
+  void setDefaultMinutes(uint8_t minutes) { defaultDurationMs.store(minutes * 60000UL); }
   bool cupPresent() const { return cupOnScale; }
 
   uint32_t remainingMs(uint32_t nowMs) const {
@@ -64,7 +66,7 @@ private:
     current.store(next);
   }
 
-  const uint32_t defaultDurationMs;
+  std::atomic<uint32_t> defaultDurationMs;
   std::atomic<uint32_t> durationMs;
   const float presentAtG;
   std::atomic<uint32_t> started{0};

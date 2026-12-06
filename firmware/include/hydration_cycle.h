@@ -181,6 +181,11 @@ public:
     return apply(minutes, targetMl, now);
   }
 
+  // The cloud's offline reminder for the user's range, even when no AI decision came with it.
+  void setFallbackMinutes(unsigned minutes) {
+    if (validReminderMinutes(minutes)) fallbackMinutes = static_cast<uint8_t>(minutes);
+  }
+
   uint8_t tick(uint32_t now, bool canUseProvider) {
     expireSample(now);
     if (refilling() && tankEmpty(now)) stopForEmptyTank(now);

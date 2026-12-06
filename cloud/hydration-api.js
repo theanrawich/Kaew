@@ -75,9 +75,11 @@ export function createHydrationApi({
     const record = (status, outcome) => recordDecision?.({
       eventId, timestamp, ...input, status, duration_ms: Math.round(performance.now() - startedAt), ...outcome,
     });
+    // The Gateway keeps this as its offline reminder, so even a failed decision carries it.
+    let fallback = {};
     const fail = (status, error, outcome = {}) => {
       record(status, { error, ...outcome });
-      return send(res, status, { error });
+      return send(res, status, { error, ...fallback });
     };
 
     const requiresProfile = profileUserId || event.require_profile === true;
@@ -85,13 +87,14 @@ export function createHydrationApi({
       token && requiresProfile ? loadProfile().catch(() => null) : null,
       dailyProgress?.(first_placement || no_drink ? undefined : { eventId, estimated_drunk_ml, timestamp }),
     ]);
+    const savedRange = savedReminderRange(progress);
+    if (savedRange) fallback = { fallback_minutes: clamp(20, savedRange.min, savedRange.max) };
     if (!token) return fail(503, 'Typhoon is not configured');
     if (requiresProfile && !profile) return fail(503, 'Gateway profile is unavailable');
     const guidance = progress ? {
       total_today_ml: progress.total_today_ml,
       goal_today_ml: progress.goal_today_ml ?? undefined,
     } : {};
-    const savedRange = savedReminderRange(progress);
     const range = savedRange ?? defaultReminderRange;
     const profileInstructions = profile
       ? ' Use the body weight and height as context for an ordinary serving and reminder within the device limits. Do not infer medical needs or prescribe daily fluid intake.'
@@ -132,7 +135,7 @@ export function createHydrationApi({
       return send(res, 200, {
         eventId, ...decision,
         // Only a range read from storage updates the Gateway's offline fallback.
-        ...(savedRange && { fallback_minutes: clamp(20, savedRange.min, savedRange.max) }),
+        ...fallback,
         ...(profile && { profile_used: true }),
       });
     } catch (error) {
@@ -140,7 +143,7 @@ export function createHydrationApi({
       const reason = error instanceof SyntaxError ? 'Invalid Typhoon decision'
         : status === 504 ? 'Typhoon decision timed out' : 'Typhoon decision unavailable';
       record(status, { error: reason });
-      return send(res, status, { error: 'Typhoon decision unavailable' });
+      return send(res, status, { error: 'Typhoon decision unavailable', ...fallback });
     }
   };
 }

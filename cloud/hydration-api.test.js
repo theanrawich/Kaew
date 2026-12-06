@@ -231,6 +231,13 @@ test('keeps the reminder inside the range saved on the website and tells the Gat
   assert.equal(early.body.fallback_minutes, 45);
   assert.equal((await api('{"remind_in_minutes":200,"target_water_ml":150}', late)).body.remind_in_minutes, 60);
 
+  // A failed decision still tells the Gateway the reminder to use offline.
+  const one = { reminder_min_minutes: 1, reminder_max_minutes: 1 };
+  const down = await fixture(async () => new Response(null, { status: 429 }), {
+    dailyProgress: async () => ({ total_today_ml: 0, goal_today_ml: null, ...one }),
+  })(event, {});
+  assert.deepEqual([down.status, down.body.fallback_minutes], [502, 1]);
+
   // Without a readable range the defaults apply and the Gateway keeps its own fallback.
   for (const broken of [undefined, { reminder_min_minutes: 90, reminder_max_minutes: 15 }]) {
     const { body } = await api('{"remind_in_minutes":100,"target_water_ml":150}', broken, [15, 90]);

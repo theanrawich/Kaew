@@ -205,6 +205,14 @@ int main() {
   stable(ranged, 400, 9000);
   assert(ranged.tick(10000, false) == 45);
 
+  // A failed decision still delivers the fallback; an out-of-range one is ignored.
+  HydrationCycle learned(settings);
+  learned.setFallbackMinutes(0);
+  learned.setFallbackMinutes(181);
+  learned.setFallbackMinutes(1);
+  stable(learned, 400, 0);
+  assert(learned.tick(1000, false) == 1);
+
   HydrationCycle offline(settings);
   stable(offline, 200, 0);
   assert(offline.tick(1000, false) == 20);
