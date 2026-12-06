@@ -26,9 +26,9 @@ test('daily hydration tracks only the paired account, with an idempotent Bangkok
   }
 
   const { rows: [permissions] } = await db.query(`
-    select has_function_privilege('anon', 'public.kaew_hydration_daily(uuid,text,integer,timestamptz,integer)', 'execute') anon,
-           has_function_privilege('authenticated', 'public.kaew_hydration_daily(uuid,text,integer,timestamptz,integer)', 'execute') authenticated,
-           has_function_privilege('service_role', 'public.kaew_hydration_daily(uuid,text,integer,timestamptz,integer)', 'execute') service
+    select has_function_privilege('anon', 'public.kaew_hydration_daily(uuid,text,integer,timestamptz,integer,integer,integer)', 'execute') anon,
+           has_function_privilege('authenticated', 'public.kaew_hydration_daily(uuid,text,integer,timestamptz,integer,integer,integer)', 'execute') authenticated,
+           has_function_privilege('service_role', 'public.kaew_hydration_daily(uuid,text,integer,timestamptz,integer,integer,integer)', 'execute') service
   `);
   assert.deepEqual(permissions, { anon: false, authenticated: false, service: true });
 
@@ -44,12 +44,15 @@ test('daily hydration tracks only the paired account, with an idempotent Bangkok
       assert.equal(url.pathname, '/rest/v1/rpc/kaew_hydration_daily');
       assert.equal(options.headers.apikey, 'test-secret');
       if (!available) return new Response(null, { status: 503 });
-      const { owner_id, drink_event_id, drink_ml, drink_received_at, new_goal_ml } = JSON.parse(options.body);
+      const {
+        owner_id, drink_event_id, drink_ml, drink_received_at, new_goal_ml, new_reminder_min, new_reminder_max,
+      } = JSON.parse(options.body);
       const { rows } = await db.transaction(async (transaction) => {
         await transaction.exec("set local role service_role; set local timezone = 'America/Los_Angeles';");
         return transaction.query(
-          'select public.kaew_hydration_daily($1, $2, $3, $4, $5) as result',
-          [owner_id, drink_event_id ?? null, drink_ml ?? null, drink_received_at ?? null, new_goal_ml ?? null],
+          'select public.kaew_hydration_daily($1, $2, $3, $4, $5, $6, $7) as result',
+          [owner_id, drink_event_id ?? null, drink_ml ?? null, drink_received_at ?? null, new_goal_ml ?? null,
+            new_reminder_min ?? null, new_reminder_max ?? null],
         );
       });
       if (drink_event_id && loseNextWriteResponse) {
@@ -61,11 +64,21 @@ test('daily hydration tracks only the paired account, with an idempotent Bangkok
   });
   const api = createApi();
   const get = (instance = api, userId = owner) => instance.handle({ method: 'GET' }, {}, { userId });
-  const save = (goal_today_ml, userId = owner) =>
-    api.handle({ method: 'POST', body: { goal_today_ml } }, {}, { userId });
+  const post = (body, userId = owner) => api.handle({ method: 'POST', body }, {}, { userId });
+  const save = (goal_today_ml, userId = owner) => post({ goal_today_ml }, userId);
   const { body: initial } = await get();
   assert.equal(initial.total_today_ml, 0);
   assert.equal(initial.goal_today_ml, null);
+  assert.equal(initial.reminder_min_minutes, 15);
+  assert.equal(initial.reminder_max_minutes, 90);
+  const range = (reminder_min_minutes, reminder_max_minutes) => post({ reminder_min_minutes, reminder_max_minutes });
+  for (const [min, max] of [[4, 90], [15, 181], [60, 30], [15, undefined], [15.5, 90], ['15', 90]]) {
+    assert.equal((await range(min, max)).status, 400, `${min}-${max}`);
+  }
+  assert.equal((await post({})).status, 400);
+  const savedRange = (await range(30, 30)).body;
+  assert.deepEqual([savedRange.reminder_min_minutes, savedRange.reminder_max_minutes, savedRange.goal_today_ml], [30, 30, null]);
+  assert.equal((await range(5, 180)).body.reminder_max_minutes, 180);
   assert.equal((await get(api, other)).status, 403);
   assert.equal((await save(1200, other)).status, 403);
   for (const invalid of [0, 50001, 1000.5, '1200', null]) {
@@ -85,7 +98,9 @@ test('daily hydration tracks only the paired account, with an idempotent Bangkok
   await Promise.all([record('next', 35, after), record('next', 35, after)]);
   await record('today', 150, after);
   assert.deepEqual(await get(createApi()), {
-    status: 200, body: { date: initial.date, total_today_ml: 125, goal_today_ml: 1200 },
+    status: 200, body: {
+      date: initial.date, total_today_ml: 125, goal_today_ml: 1200, reminder_min_minutes: 5, reminder_max_minutes: 180,
+    },
   });
 
   available = false;

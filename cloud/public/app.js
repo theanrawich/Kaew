@@ -517,11 +517,16 @@ const hydrationDailyGoal = $('hydration-daily-goal');
 const hydrationDailySummary = $('hydration-daily-summary');
 const hydrationDailyProgress = $('hydration-daily-progress');
 const hydrationDailySaveStatus = $('hydration-daily-save-status');
+const reminderMin = $('reminder-min');
+const reminderMax = $('reminder-max');
+const hydrationDailyInputs = [hydrationDailyGoal, reminderMin, reminderMax];
 const hydrationDailySubmit = hydrationDailyForm.querySelector('button');
 let hydrationDailyLoad;
 let hydrationDailySaving = false;
 
-function renderHydrationDaily({ total_today_ml: total, goal_today_ml: goal }, saved = false) {
+function renderHydrationDaily({
+  total_today_ml: total, goal_today_ml: goal, reminder_min_minutes: min = 15, reminder_max_minutes: max = 90,
+}, saved = false) {
   const ml = (value) => value.toLocaleString('th-TH') + ' มล.';
   const summary = goal == null
     ? `ดื่มแล้วประมาณ ${ml(total)} · ตั้งเป้าเพื่อดูความคืบหน้า`
@@ -532,10 +537,13 @@ function renderHydrationDaily({ total_today_ml: total, goal_today_ml: goal }, sa
     hydrationDailyProgress.max = goal;
     hydrationDailyProgress.value = Math.min(total, goal);
   }
-  const draft = hydrationDailyGoal.value;
-  const hasDraft = draft !== hydrationDailyGoal.defaultValue;
-  hydrationDailyGoal.defaultValue = goal ?? '';
-  hydrationDailyGoal.value = hasDraft && !saved ? draft : hydrationDailyGoal.defaultValue;
+  // Polling refreshes saved values without discarding what the user is typing.
+  [[hydrationDailyGoal, goal], [reminderMin, min], [reminderMax, max]].forEach(([input, value]) => {
+    const draft = input.value;
+    const hasDraft = draft !== input.defaultValue;
+    input.defaultValue = value ?? '';
+    input.value = hasDraft && !saved ? draft : input.defaultValue;
+  });
   hydrationDailyForm.hidden = false;
 }
 
@@ -570,27 +578,36 @@ hydrationDailyForm.addEventListener('submit', async (event) => {
   if (hydrationDailySaving) return;
   hydrationDailySaving = true;
   hydrationDailyLoad?.abort();
-  hydrationDailyGoal.readOnly = true;
+  if (reminderMin.valueAsNumber > reminderMax.valueAsNumber) {
+    hydrationDailySaveStatus.textContent = 'เวลาเตือนเร็วสุดต้องไม่เกินเวลาเตือนช้าสุด';
+    hydrationDailySaving = false;
+    return;
+  }
+  hydrationDailyInputs.forEach(input => { input.readOnly = true; });
   hydrationDailySubmit.disabled = true;
-  hydrationDailySaveStatus.textContent = 'กำลังบันทึกเป้า…';
+  hydrationDailySaveStatus.textContent = 'กำลังบันทึก…';
   try {
     const response = await fetch('/api/hydration/daily', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ goal_today_ml: hydrationDailyGoal.valueAsNumber }),
+      body: JSON.stringify({
+        goal_today_ml: hydrationDailyGoal.value === '' ? undefined : hydrationDailyGoal.valueAsNumber,
+        reminder_min_minutes: reminderMin.valueAsNumber,
+        reminder_max_minutes: reminderMax.valueAsNumber,
+      }),
       signal: AbortSignal.timeout(6500),
     });
     if (!response.ok) {
       const details = await response.json().catch(() => null);
-      hydrationDailySaveStatus.textContent = details?.error || 'บันทึกเป้าไม่สำเร็จ';
+      hydrationDailySaveStatus.textContent = details?.error || 'บันทึกไม่สำเร็จ';
       return;
     }
     renderHydrationDaily(await response.json(), true);
-    hydrationDailySaveStatus.textContent = 'บันทึกเป้าแล้ว';
+    hydrationDailySaveStatus.textContent = 'บันทึกแล้ว';
   } catch {
-    hydrationDailySaveStatus.textContent = 'บันทึกเป้าไม่สำเร็จ';
+    hydrationDailySaveStatus.textContent = 'บันทึกไม่สำเร็จ';
   } finally {
-    hydrationDailyGoal.readOnly = false;
+    hydrationDailyInputs.forEach(input => { input.readOnly = false; });
     hydrationDailySubmit.disabled = false;
     hydrationDailySaving = false;
   }
