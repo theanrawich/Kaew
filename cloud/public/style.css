@@ -486,38 +486,141 @@ tbody tr:hover td { background: var(--surface-2); }
 .tts-info small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
 
 /* ---------- Actuator ---------- */
-.actuator-layout { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
-.actuator-panel { padding: 24px; }
-.actuator-status-row { display: flex; align-items: center; gap: 14px; }
-.actuator-icon { display: grid; place-items: center; flex: none; width: 52px; height: 52px; border-radius: 15px; background: var(--water-soft); color: var(--water); }
-.actuator-icon svg { width: 28px; height: 28px; }
-.actuator-status-row b { display: block; font-size: 17px; font-weight: 600; }
-.actuator-status-row small { display: block; margin-top: 2px; font-size: 14px; color: var(--muted); }
-#actuator-status[data-state=error] { color: var(--danger-text); }
-#actuator-status[data-state=queued] { color: var(--success); }
-#actuator-status[data-state=pending] { color: var(--pending); }
-.actuator-actions { display: grid; gap: 10px; margin-top: 24px; }
-.actuator-button {
-  min-height: 56px;
-  border: 1px solid var(--line-strong);
-  border-radius: 13px;
-  background: var(--surface-2);
-  color: var(--ink);
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  transition: background .15s, border-color .15s, transform .1s;
+@property --pour { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+.actuator-layout { display: grid; gap: 20px; }
+.actuator-panel {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  color: #e8f6fb;
+  background:
+    radial-gradient(420px 260px at 50% 42%, #2fa8d655, transparent 70%),
+    radial-gradient(600px 300px at 100% 100%, #14805d66, transparent 70%),
+    linear-gradient(160deg, #0c2a3a 0%, #0a1f2b 55%, #08261f 100%);
+  box-shadow: 0 18px 50px #06202c40;
 }
-.actuator-button:hover { background: var(--surface-3); }
-.actuator-button:active { transform: scale(.99); }
-.actuator-open { min-height: 96px; border-color: color-mix(in srgb, var(--water) 45%, var(--line)); background: var(--water-soft); color: var(--water); font-size: 17px; }
-.actuator-open[aria-pressed=true] { background: var(--water); border-color: var(--water); color: #fff; box-shadow: 0 0 0 6px color-mix(in srgb, var(--water) 18%, transparent); }
-.actuator-button:disabled { opacity: .55; cursor: default; }
-.actuator-note { margin-top: 16px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.actuator-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(#ffffff14 1px, transparent 1px);
+  background-size: 18px 18px;
+  mask-image: radial-gradient(circle at 50% 45%, #000 0%, transparent 75%);
+  pointer-events: none;
+}
+.actuator-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 22px; padding: 28px 24px 26px; text-align: center; }
+.actuator-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.actuator-title { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; color: #fff; }
+.actuator-title svg { width: 20px; height: 20px; color: #7fd3f2; }
+#actuator-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid #ffffff22;
+  border-radius: 999px;
+  background: #ffffff10;
+  font-size: 13px;
+  color: #cfe7ef;
+  backdrop-filter: blur(6px);
+}
+#actuator-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #8fb3c0; flex: none; }
+#actuator-status[data-state=pending] { color: #ffe3a1; }
+#actuator-status[data-state=pending]::before { background: #ffcf5c; animation: blink 1s ease-in-out infinite; }
+#actuator-status[data-state=queued] { color: #a9f0cc; }
+#actuator-status[data-state=queued]::before { background: #4fd39b; box-shadow: 0 0 0 4px #4fd39b33; }
+#actuator-status[data-state=error] { color: #ffb4ab; }
+#actuator-status[data-state=error]::before { background: #ff6b5e; }
+@keyframes blink { 50% { opacity: .3; } }
+
+.actuator-actions { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.actuator-button { font: inherit; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.actuator-button:disabled { opacity: .45; cursor: default; }
+
+/* Big round hold-to-pour button with a 15-second safety ring. */
+.actuator-open {
+  --pour: 0%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  width: 210px;
+  height: 210px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background:
+    radial-gradient(circle at 35% 28%, #ffffff55, transparent 42%),
+    radial-gradient(circle at 50% 120%, #2ec7ff, #1677a6 70%);
+  box-shadow: inset 0 -12px 30px #0a3d5a99, inset 0 2px 0 #ffffff55, 0 0 0 10px #2fa8d61f, 0 0 0 22px #2fa8d60d, 0 18px 40px #0008;
+  transition: transform .15s, box-shadow .25s, filter .2s;
+}
+.actuator-open::before {
+  content: '';
+  position: absolute;
+  inset: -16px;
+  border-radius: 50%;
+  background: conic-gradient(#7fe3b6 var(--pour), #ffffff14 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+          mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+}
+.actuator-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid #7fd3f2;
+  opacity: 0;
+  pointer-events: none;
+}
+.actuator-open svg { width: 54px; height: 54px; filter: drop-shadow(0 4px 8px #0005); }
+.actuator-open b { font-size: 20px; font-weight: 700; letter-spacing: -.2px; }
+.actuator-open small { font-size: 13px; opacity: .85; }
+.actuator-open .when-pouring, .actuator-open[aria-pressed=true] .when-idle { display: none; }
+.actuator-open[aria-pressed=true] .when-pouring { display: block; }
+.actuator-open:hover:not(:disabled) { filter: brightness(1.08); }
+.actuator-open[aria-pressed=true] {
+  transform: scale(.96);
+  background:
+    radial-gradient(circle at 35% 28%, #ffffff66, transparent 42%),
+    radial-gradient(circle at 50% 120%, #6fe0ff, #1f9bd1 70%);
+  box-shadow: inset 0 -8px 24px #0a3d5a88, 0 0 0 10px #2fa8d63a, 0 0 60px 10px #2ec7ff55;
+}
+.actuator-open[aria-pressed=true]::before { animation: pour-ring 15s linear forwards; }
+.actuator-open[aria-pressed=true]::after { animation: ripple 1.4s ease-out infinite; }
+@keyframes pour-ring { to { --pour: 100%; } }
+@keyframes ripple { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(1.45); } }
+
+.actuator-pulse {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid #ffffff2e;
+  border-radius: 999px;
+  background: #ffffff12;
+  color: #e8f6fb;
+  font-size: 14px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+  transition: background .15s;
+}
+.actuator-pulse svg { width: 16px; height: 16px; color: #ffcf5c; }
+.actuator-pulse:hover:not(:disabled) { background: #ffffff22; }
+.actuator-note { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; font-size: 13px; color: #9fc3cf; }
+.actuator-note span { display: inline-flex; align-items: center; gap: 6px; }
+.actuator-note span::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #7fd3f2; }
 .actuator-layout .hydration-history { margin-top: 0; }
+@media (max-width: 760px) {
+  .actuator-stage { padding: 20px 16px 22px; }
+  .actuator-status-row { flex-direction: column; }
+  .actuator-open { width: 180px; height: 180px; }
+}
 
 /* ---------- Body data ---------- */
 .body-data-page { max-width: 860px; }
@@ -595,8 +698,6 @@ tbody tr:hover td { background: var(--surface-2); }
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
   .sensor-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .actuator-layout { grid-template-columns: 1fr; }
-  .actuator-panel { max-width: 560px; }
 }
 @media (max-width: 960px) {
   :root { --sidebar: 220px; }

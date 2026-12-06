@@ -117,18 +117,20 @@
 
     <!-- Actuator -->
     <section class="page actuator-page hidden" id="actuator-view">
-      <div class="heading"><div><div class="eyebrow">Manual control</div><h1>Actuator<span>.</span></h1><p>แตะเพื่อเปิด 1 วิ หรือกดค้างแล้วปล่อยเพื่อปิด</p></div></div>
+      <div class="heading"><div><div class="eyebrow">Manual control</div><h1>Actuator<span>.</span></h1><p>กดค้างที่ปุ่มเพื่อเติมน้ำ ปล่อยมือเพื่อหยุด</p></div></div>
       <div class="actuator-layout">
         <article class="panel actuator-panel">
-          <div class="actuator-status-row">
-            <span class="actuator-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/></svg></span>
-            <div><b>ระบบน้ำ</b><small id="actuator-status" role="status" aria-live="polite">พร้อมส่งคำสั่งควบคุม</small></div>
+          <div class="actuator-stage">
+            <div class="actuator-status-row">
+              <span class="actuator-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5Z"/></svg>ปั๊มน้ำ</span>
+              <span id="actuator-status" role="status" aria-live="polite">พร้อมส่งคำสั่งควบคุม</span>
+            </div>
+            <div class="actuator-actions">
+              <button type="button" class="actuator-button actuator-open" id="water-open" aria-pressed="false" aria-label="กดค้างเพื่อเปิดน้ำ ปล่อยเพื่อปิด"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.8s7 7.3 7 12.1a7 7 0 0 1-14 0C5 10.1 12 2.8 12 2.8Z" opacity=".95"/><path d="M9 15.2a3 3 0 0 0 3 3" fill="none" stroke="#1677a6" stroke-width="1.6" stroke-linecap="round"/></svg><b class="when-idle">กดค้าง</b><small class="when-idle">เพื่อเปิดน้ำ</small><b class="when-pouring">กำลังเติม</b><small class="when-pouring">ปล่อยเพื่อหยุด</small></button>
+              <button type="button" class="actuator-button actuator-pulse" id="water-pulse"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/></svg>เปิด 1 วินาที</button>
+            </div>
+            <p class="actuator-note"><span>ปล่อยมือเพื่อปิด</span><span>ตัดมอเตอร์อัตโนมัติใน 15 วินาที</span></p>
           </div>
-          <div class="actuator-actions">
-            <button type="button" class="actuator-button actuator-open" id="water-open" aria-pressed="false">กดค้าง · เปิดน้ำ</button>
-            <button type="button" class="actuator-button" id="water-pulse">เปิด 1 วิ</button>
-          </div>
-          <p class="actuator-note">ปล่อยเพื่อปิด · ระบบตัดมอเตอร์อัตโนมัติหลัง 15 วินาที</p>
         </article>
         <section class="panel hydration-history" aria-labelledby="hydration-history-title">
           <div class="panel-heading"><div><h3 id="hydration-history-title">Typhoon Log</h3><p>ประวัติคำขอเติมน้ำที่ Cloud ได้รับล่าสุด 30 รายการ</p></div></div>
