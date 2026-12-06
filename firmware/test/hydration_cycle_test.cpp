@@ -188,10 +188,10 @@ int main() {
   voiceExtendsPulse.tick(1500, true);
   assert(voiceExtendsPulse.pumpOn());
 
-  // The website's reminder range (5-180 min) and the offline fallback derived from it.
+  // The website's reminder range (1-180 min) and the offline fallback derived from it.
   HydrationCycle ranged(settings);
   stable(ranged, 400, 0);
-  assert(decide(ranged, ranged.event().id, 4, 0, 1000) == 0);
+  assert(decide(ranged, ranged.event().id, 0, 0, 1000) == 0);
   assert(decide(ranged, ranged.event().id, 181, 0, 1000) == 0);
   assert(decide(ranged, ranged.event().id, 180, 0, 1000, 45) == 180);
   lift(ranged, 2000);

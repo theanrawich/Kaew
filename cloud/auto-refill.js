@@ -1,6 +1,8 @@
-// Whether the AI's hydration decisions may start a refill. Kept in memory on purpose:
+// Whether the Gateway may run the AI's scheduled refill. Kept in memory on purpose:
 // a server restart turns automatic refilling back on, so a test switch cannot get stuck off.
-export function createAutoRefill({ readBody, send }) {
+// The Gateway checks the switch when the refill is due, so turning it back on still refills
+// the current reminder; onChange pushes the new value to the Gateway.
+export function createAutoRefill({ readBody, send, onChange = () => {} }) {
   let enabled = true;
   return {
     enabled: () => enabled,
@@ -16,7 +18,10 @@ export function createAutoRefill({ readBody, send }) {
         if (typeof body?.enabled !== 'boolean') {
           return send(res, 400, { error: 'enabled ต้องเป็น true หรือ false' });
         }
-        enabled = body.enabled;
+        if (enabled !== body.enabled) {
+          enabled = body.enabled;
+          onChange(enabled);
+        }
       }
       return send(res, 200, { enabled });
     },

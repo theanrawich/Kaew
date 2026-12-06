@@ -54,7 +54,7 @@ public:
   // after the cup is full. Stop early by the water that one interval delivers.
   static constexpr uint32_t weightSampleIntervalMs = 500;
   // Matches the reminder range the website may set; the cloud keeps the AI inside the user's choice.
-  static constexpr unsigned minReminderMinutes = 5;
+  static constexpr unsigned minReminderMinutes = 1;
   static constexpr unsigned maxReminderMinutes = 180;
   static constexpr bool validReminderMinutes(unsigned minutes) {
     return minutes >= minReminderMinutes && minutes <= maxReminderMinutes;
