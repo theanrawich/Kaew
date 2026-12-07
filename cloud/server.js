@@ -15,6 +15,18 @@ import { MPEGDecoder } from 'mpg123-decoder';
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
 const wifiConnectedAudio = await readFile(new URL('./audio/wifi-connected.wav', import.meta.url));
+const autoRefillVoiceReplies = {
+  enable_auto_refill: {
+    enabled: true,
+    text: 'เปิดการเติมน้ำอัตโนมัติแล้ว',
+    audio: await readFile(new URL('./audio/auto-refill-enabled.wav', import.meta.url)),
+  },
+  disable_auto_refill: {
+    enabled: false,
+    text: 'ปิดการเติมน้ำอัตโนมัติแล้ว',
+    audio: await readFile(new URL('./audio/auto-refill-disabled.wav', import.meta.url)),
+  },
+};
 const port = Number(process.env.PORT || 3000);
 const voiceHistory = [];
 const voiceStreams = new Set();
@@ -189,31 +201,25 @@ function authorizeDevice(req, res) {
 
 const bodyDataApi = createBodyDataApi({ send, readBody });
 const sensorApi = createSensorApi({ send, readBody, authorizeDevice });
-// Fixed messages the Gateway speaker picks up from the TTS queue.
+// Alerts the gateway should also say aloud; the speaker task picks them up from the TTS queue.
 const spokenAlerts = {
-  enable_auto_refill: 'เปิดการเติมน้ำอัตโนมัติแล้ว',
-  disable_auto_refill: 'ปิดการเติมน้ำอัตโนมัติแล้ว',
   drink: 'ถึงเวลาดื่มน้ำแล้ว',
   'tank-empty': 'น้ำในแท็งก์หมดแล้ว กรุณาเติมน้ำ',
 };
 const spokenAlertAudio = new Map();
-async function speakAlert(kind, shouldPlay = () => true) {
+async function speakAlert(kind) {
   const text = spokenAlerts[kind];
   if (!text || ttsQueue.length + ttsPending >= 10) return;
   const voice = 'th-TH-PremwadeeNeural';
   ttsPending += 1;
   try {
     if (!spokenAlertAudio.has(kind)) {
-      spokenAlertAudio.set(kind, synthesizeEdgeWav(text, voice, 100).then((audio) => {
-        if (!audio) throw new Error('Spoken message is too large for Gateway playback');
-        return audio;
-      }).catch((error) => {
+      spokenAlertAudio.set(kind, synthesizeEdgeWav(text, voice, 100).catch((error) => {
         spokenAlertAudio.delete(kind);
         throw error;
       }));
     }
     const audio = await spokenAlertAudio.get(kind);
-    if (!shouldPlay()) return;
     ttsQueue.push({ id: randomUUID(), text, voice, audio, createdAt: new Date().toISOString() });
   } finally {
     ttsPending -= 1;
@@ -503,13 +509,15 @@ const server = http.createServer(async (req, res) => {
       const message = 'data: ' + JSON.stringify(item) + '\n\n';
       for (const stream of voiceStreams) stream.write(message);
       const command = await classifyVoiceCommand(text);
-      if (command === 'enable_auto_refill' || command === 'disable_auto_refill') {
-        const enabled = command === 'enable_auto_refill';
-        autoRefill.setEnabled(enabled);
-        // A slow synthesis should not announce a setting that has since changed.
-        speakAlert(command, () => autoRefill.enabled() === enabled).catch((error) => {
-          console.error('Voice confirmation failed:', error.message);
-        });
+      const confirmation = autoRefillVoiceReplies[command];
+      if (confirmation) {
+        autoRefill.setEnabled(confirmation.enabled);
+        if (ttsQueue.length + ttsPending < 10) {
+          ttsQueue.push({
+            id: randomUUID(), text: confirmation.text, voice: 'th-TH-Kanya',
+            audio: confirmation.audio, createdAt: new Date().toISOString(),
+          });
+        }
       }
       return send(res, 201, command ? { ...item, command } : item);
     } catch (error) {

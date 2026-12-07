@@ -2,20 +2,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { stubWebSessionStore } from './test-support/web-session-store.js';
 
 // Replies from Typhoon inside the server process so no real API is called.
 const typhoonStub = 'data:text/javascript,' + encodeURIComponent(`
-  import { EdgeTTS } from ${JSON.stringify(import.meta.resolve('node-edge-tts'))};
-  const synthesized = [];
-  EdgeTTS.prototype.streamAudio = async function* (text) {
-    synthesized.push(text);
-    const frame = Buffer.alloc(144, 0x55);
-    Buffer.from('fff364c40000000348000000004c414d45555555554c414d45342e30', 'hex').copy(frame);
-    const frameCount = text.startsWith('เปิด') ? 20 : 10;
-    yield Buffer.concat(Array(frameCount).fill(frame));
-  };
   const clips = [
     ['สวัสดี', 'NONE'],
     ['แก้วเติมน้ำเติมแก้ว', 'FULL_REFILL'],
@@ -40,7 +32,7 @@ const typhoonStub = 'data:text/javascript,' + encodeURIComponent(`
     ['แก้ว เปิดการเติมน้ำอัตโนมัติ', 'ENABLE_AUTO_REFILL'],
   ];
   const forwarded = [];
-  process.on('message', () => process.send({ forwarded, synthesized }));
+  process.on('message', () => process.send(forwarded));
   let clip;
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
@@ -170,16 +162,16 @@ test('STT handles refill and automatic refill commands after the wake word', { t
     ['แก้ว เปิดการเติมน้ำอัตโนมัติ', 'enable_auto_refill'],
   ];
   const expectReply = async (enabled) => {
-    const signal = AbortSignal.timeout(1500);
-    let audio;
-    do {
-      audio = await fetch(origin + '/api/tts/next', { headers: deviceAuth, signal });
-      if (audio.status === 204) await new Promise(resolve => setTimeout(resolve, 25));
-    } while (audio.status === 204);
+    const audio = await fetch(origin + '/api/tts/next', { headers: deviceAuth });
     assert.equal(audio.status, 200);
     const wav = Buffer.from(await audio.arrayBuffer());
     assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
-    assert.equal(wav.readUInt32LE(40), enabled ? 15360 : 7680);
+    assert.equal(wav.readUInt16LE(22), 1);
+    assert.equal(wav.readUInt32LE(24), 16000);
+    assert.equal(wav.readUInt16LE(34), 16);
+    assert.equal(wav.readUInt32LE(40), wav.length - 44);
+    const filename = enabled ? 'auto-refill-enabled.wav' : 'auto-refill-disabled.wav';
+    assert.deepEqual(wav, await readFile(new URL('./audio/' + filename, import.meta.url)));
     const ack = await fetch(origin + '/api/tts/ack', {
       method: 'POST', headers: deviceAuth, body: audio.headers.get('x-tts-job-id'),
     });
@@ -213,11 +205,9 @@ test('STT handles refill and automatic refill commands after the wake word', { t
       text, timestamp: transcript.timestamp,
     });
   }
-  const details = once(server, 'message');
-  server.send('details');
-  const [{ forwarded, synthesized }] = await details;
-  assert.deepEqual(forwarded, voiceCases.map(([text]) => text).filter((text) => text.startsWith('แก้ว')));
-  assert.deepEqual(synthesized, ['ปิดการเติมน้ำอัตโนมัติแล้ว', 'เปิดการเติมน้ำอัตโนมัติแล้ว']);
+  const forwarded = once(server, 'message');
+  server.send('forwarded');
+  assert.deepEqual((await forwarded)[0], voiceCases.map(([text]) => text).filter((text) => text.startsWith('แก้ว')));
 
   // Logging out closes the open stream.
   await fetch(origin + '/logout', {
