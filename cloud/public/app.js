@@ -528,13 +528,16 @@ const hydrationDailyProgress = $('hydration-daily-progress');
 const hydrationDailySaveStatus = $('hydration-daily-save-status');
 const reminderMin = $('reminder-min');
 const reminderMax = $('reminder-max');
-const hydrationDailyInputs = [hydrationDailyGoal, reminderMin, reminderMax];
+const targetMin = $('target-min');
+const targetMax = $('target-max');
+const hydrationDailyInputs = [hydrationDailyGoal, reminderMin, reminderMax, targetMin, targetMax];
 const hydrationDailySubmit = hydrationDailyForm.querySelector('button');
 let hydrationDailyLoad;
 let hydrationDailySaving = false;
 
 function renderHydrationDaily({
   total_today_ml: total, goal_today_ml: goal, reminder_min_minutes: min = 15, reminder_max_minutes: max = 90,
+  target_min_ml: low = 0, target_max_ml: high = 5000,
 }, saved = false) {
   const ml = (value) => value.toLocaleString('th-TH') + ' มล.';
   const summary = goal == null
@@ -547,7 +550,7 @@ function renderHydrationDaily({
     hydrationDailyProgress.value = Math.min(total, goal);
   }
   // Polling refreshes saved values without discarding what the user is typing.
-  [[hydrationDailyGoal, goal], [reminderMin, min], [reminderMax, max]].forEach(([input, value]) => {
+  [[hydrationDailyGoal, goal], [reminderMin, min], [reminderMax, max], [targetMin, low], [targetMax, high]].forEach(([input, value]) => {
     const draft = input.value;
     const hasDraft = draft !== input.defaultValue;
     input.defaultValue = value ?? '';
@@ -593,6 +596,11 @@ hydrationDailyForm.addEventListener('submit', async (event) => {
     hydrationDailySaving = false;
     return;
   }
+  if (targetMin.valueAsNumber > targetMax.valueAsNumber) {
+    hydrationDailySaveStatus.textContent = 'น้ำในแก้วต่ำสุดต้องไม่เกินสูงสุด';
+    hydrationDailySaving = false;
+    return;
+  }
   hydrationDailyInputs.forEach(input => { input.readOnly = true; });
   hydrationDailySubmit.disabled = true;
   hydrationDailySaveStatus.textContent = 'กำลังบันทึก…';
@@ -604,6 +612,8 @@ hydrationDailyForm.addEventListener('submit', async (event) => {
         goal_today_ml: hydrationDailyGoal.value === '' ? undefined : hydrationDailyGoal.valueAsNumber,
         reminder_min_minutes: reminderMin.valueAsNumber,
         reminder_max_minutes: reminderMax.valueAsNumber,
+        target_min_ml: targetMin.valueAsNumber,
+        target_max_ml: targetMax.valueAsNumber,
       }),
       signal: AbortSignal.timeout(6500),
     });

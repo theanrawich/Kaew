@@ -252,3 +252,21 @@ test('keeps the reminder inside the range saved on the website and tells the Gat
     assert.equal(body.fallback_minutes, 15);
   }
 });
+
+test('keeps the AI water level inside the range saved on the website and the cup capacity', async () => {
+  const decide = async (saved, chosen) => {
+    let prompt;
+    const api = fixture(async (_url, options) => {
+      prompt = JSON.parse(options.body).messages[0].content;
+      return completion(`{"remind_in_minutes":25,"target_water_ml":${chosen}}`);
+    }, { dailyProgress: async () => ({ total_today_ml: 0, ...saved }) });
+    const { body } = await api(event, {});
+    return [prompt.match(/target_water_ml \((\d+ to \d+)\)/)[1], body.target_water_ml];
+  };
+  const saved = { target_min_ml: 100, target_max_ml: 180 };
+  assert.deepEqual(await decide(saved, 40), ['100 to 180', 100]);
+  assert.deepEqual(await decide(saved, 150), ['100 to 180', 150]);
+  assert.deepEqual(await decide(saved, 240), ['100 to 180', 180]);
+  assert.deepEqual(await decide({ target_min_ml: 300, target_max_ml: 400 }, 0), ['250 to 250', 250]);
+  assert.deepEqual(await decide({}, 0), ['0 to 250', 0]);
+});

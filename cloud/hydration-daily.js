@@ -6,6 +6,13 @@ export function reminderMinutes(value) {
   return Number.isInteger(value) && value >= reminderLimits.min && value <= reminderLimits.max;
 }
 
+// Bounds for the water level in the cup that the AI may choose. The cup's capacity still applies on top.
+export const targetLimitMl = 5000;
+
+export function targetRange(min, max) {
+  return Number.isInteger(min) && Number.isInteger(max) && min >= 0 && max >= 1 && max <= targetLimitMl && min <= max;
+}
+
 export function createHydrationDaily({ profileUserId, supabaseUrl, supabaseKey, readBody, send, request = fetch }) {
   const pairedUser = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(profileUserId ?? '')
     ? profileUserId.toLowerCase()
@@ -59,9 +66,13 @@ export function createHydrationDaily({ profileUserId, supabaseUrl, supabaseKey, 
         } catch (error) {
           return send(res, error instanceof RangeError ? 413 : 400, { error: 'อ่านการตั้งค่าไม่สำเร็จ' });
         }
-        const { goal_today_ml: goal, reminder_min_minutes: min, reminder_max_minutes: max } = body ?? {};
+        const {
+          goal_today_ml: goal, reminder_min_minutes: min, reminder_max_minutes: max,
+          target_min_ml: targetMin, target_max_ml: targetMax,
+        } = body ?? {};
+        const hasTarget = targetMin !== undefined || targetMax !== undefined;
         const hasRange = min !== undefined || max !== undefined;
-        if (goal === undefined && !hasRange) {
+        if (goal === undefined && !hasRange && !hasTarget) {
           return send(res, 400, { error: 'ไม่มีค่าที่จะบันทึก' });
         }
         if (goal !== undefined && (!Number.isInteger(goal) || goal < 1 || goal > 50000)) {
@@ -72,7 +83,13 @@ export function createHydrationDaily({ profileUserId, supabaseUrl, supabaseKey, 
             error: `กรอกเวลาเตือนเป็นนาทีเต็มระหว่าง ${reminderLimits.min} ถึง ${reminderLimits.max} และเร็วสุดต้องไม่เกินช้าสุด`,
           });
         }
+        if (hasTarget && !targetRange(targetMin, targetMax)) {
+          return send(res, 400, {
+            error: `กรอกระดับน้ำเป็น มล. เต็มระหว่าง 0 ถึง ${targetLimitMl} ค่าสูงสุดอย่างน้อย 1 และต่ำสุดต้องไม่เกินสูงสุด`,
+          });
+        }
         if (goal !== undefined) update.new_goal_ml = goal;
+        if (hasTarget) Object.assign(update, { new_target_min: targetMin, new_target_max: targetMax });
         if (hasRange) Object.assign(update, { new_reminder_min: min, new_reminder_max: max });
       }
       try {
