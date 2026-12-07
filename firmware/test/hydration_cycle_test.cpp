@@ -26,7 +26,7 @@ void stable(HydrationCycle& cycle, float grams, uint32_t start) {
 uint8_t decide(HydrationCycle& cycle, uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now,
                unsigned fallback = 0) {
   const uint8_t result = cycle.resolve(id, minutes, targetMl, now, fallback);
-  cycle.startScheduledRefill(now);
+  if (result) cycle.startScheduledRefill(now);
   return result;
 }
 
@@ -109,7 +109,7 @@ int main() {
   feed(cycle, 260, responseDeadline);
   assert(decide(cycle, event.id, 25, 150, responseDeadline) == 0);
   assert(cycle.tick(responseDeadline, true) == 20);
-  assert(!cycle.scheduledRefill() && !cycle.pumpOn());
+  assert(cycle.scheduledRefill() && !cycle.pumpOn());
   assert(cycle.tick(responseDeadline + 1201, true) == 0);
   assert(!cycle.pumpOn());  // Scale data went stale.
 
@@ -211,7 +211,9 @@ int main() {
   HydrationCycle offline(settings);
   stable(offline, 200, 0);
   assert(offline.tick(1000, false) == 20);
-  assert(!offline.pumpOn());
+  assert(offline.scheduledRefill() && !offline.pumpOn());
+  assert(offline.startScheduledRefill(1000));
+  assert(offline.takeRefillReport().targetMl == settings.maxWaterMl);
   feed(offline, 0, 1500);
   assert(!offline.pumpOn());
 

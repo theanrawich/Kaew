@@ -224,12 +224,12 @@ void fetchHydrationDecisions(void*) {
 void processCupWeight(float grams, uint32_t now) {
   reminder.onWeight(grams, now);
 #if __has_include("gateway_wifi.h")
-  const bool canRequestDecision = hydrationRequests && cloudUploadReady() && !speakerStartupPending();
-  if (hydration.onWeight(grams, now, canRequestDecision)) {
+  const bool online = hydrationRequests && cloudUploadReady();
+  if (hydration.onWeight(grams, now, !online || !speakerStartupPending()) && online) {
     xQueueOverwrite(hydrationRequests, &hydration.event());
   }
 #else
-  hydration.onWeight(grams, now, false);
+  hydration.onWeight(grams, now);
 #endif
   updatePumpOutput();
 }
@@ -271,7 +271,7 @@ void updateHydration() {
   const uint8_t minutes = hydration.tick(now, online);
   if (minutes) {
     reminder.setCycleMinutes(minutes);
-    gatewayLog("Hydration", "fallback: %u min, automatic refill skipped", static_cast<unsigned>(minutes));
+    gatewayLog("Hydration", "fallback: %u min", static_cast<unsigned>(minutes));
   }
   // The switch is checked only when the refill is due, so turning it back on still refills this reminder.
   if (hydration.scheduledRefill() && automaticRefillEnabled() && reminder.state() != ReminderState::Idle &&

@@ -187,7 +187,7 @@ public:
     updateRefill(now);
     if (!pending()) return 0;
     if (!canUseProvider || now - activeEvent.startedAt >= responseWindowMs) {
-      return apply(fallbackMinutes, 0, now);
+      return apply(fallbackMinutes, settings.maxWaterMl, now);
     }
     return 0;
   }

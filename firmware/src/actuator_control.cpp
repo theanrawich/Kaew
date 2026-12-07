@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <atomic>
 #include <ctime>
 #include <sys/time.h>
 #include <freertos/FreeRTOS.h>
@@ -39,9 +40,8 @@ constexpr uint32_t maxManualLeaseMs = 2500;
 constexpr uint32_t manualPourPermitMs = 300;
 uint32_t manualPourPermittedUntilMs = 0;
 bool manualPourBlocked = false;  // A manual request was refused or stopped; logged by the safety task.
-// The website's automatic refill switch, pushed with every lease poll. On until the cloud says
-// otherwise, matching the cloud's default; an unreachable cloud keeps the last known value.
-volatile bool cloudAutoRefill = true;
+// Wait for a saved or synchronized setting before allowing automatic refill.
+std::atomic<bool> cloudAutoRefill{false};
 
 bool manualPourPermittedLocked() {
   return static_cast<int32_t>(manualPourPermittedUntilMs - millis()) > 0;
@@ -133,6 +133,7 @@ void relaySafetyTask(void*) {
 }  // namespace
 
 #if __has_include("gateway_wifi.h")
+#include <Preferences.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -168,18 +169,22 @@ WiFiClientSecure leaseClient;
 HTTPClient leaseRequest;
 String knownLeaseState = "idle";
 const char* leaseHeaders[] = {"X-Kaew-Auto-Refill"};
+Preferences refillPreferences;
+bool refillPreferencesReady = false;
 
 // Reads the switch and returns the suffix the cloud adds to its state key while it is off.
 const char* readAutoRefill() {
   const String value = leaseRequest.header("X-Kaew-Auto-Refill");
   if (value == "0" || value == "1") {
     const bool enabled = value == "1";
-    if (enabled != cloudAutoRefill) {
+    if (cloudAutoRefill.exchange(enabled) != enabled) {
       gatewayLog("Hydration", "automatic refill %s", enabled ? "on" : "off");
-      cloudAutoRefill = enabled;
+      if (refillPreferencesReady && refillPreferences.putBool("enabled", enabled) == 0) {
+        gatewayLog("Hydration", "could not save automatic refill setting");
+      }
     }
   }
-  return cloudAutoRefill ? "" : "~off";
+  return cloudAutoRefill.load() ? "" : "~off";
 }
 int lastLeaseStatus = 0;  // HTTP status of the last poll; -1 means the connection failed.
 
@@ -277,6 +282,8 @@ void beginActuatorControl() {
   }
   relaySafetyReady = true;
 #if __has_include("gateway_wifi.h")
+  refillPreferencesReady = refillPreferences.begin("auto-refill");
+  if (refillPreferencesReady) cloudAutoRefill.store(refillPreferences.getBool("enabled", false));
   if (!deviceToken[0]) {
     gatewayLog("Actuator", "command polling disabled: configure KAEW_DEVICE_TOKEN");
     return;
@@ -306,7 +313,7 @@ void lockActuatorForMaintenance() {
   portEXIT_CRITICAL(&relayMux);
 }
 
-bool automaticRefillEnabled() { return cloudAutoRefill; }
+bool automaticRefillEnabled() { return cloudAutoRefill.load(); }
 
 bool reserveRelayForVoiceRefill() {
 #if USE_RELAY
