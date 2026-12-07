@@ -13,6 +13,7 @@
 
 #include "drink_reminder.h"
 #include "gateway_log.h"
+#include "gateway_ota.h"
 #include "actuator_control.h"
 #include "hydration_client.h"
 #include "hydration_cycle.h"
@@ -673,6 +674,7 @@ void setup() {
   }
 #endif
   beginActuatorControl();
+  logGatewayFirmware();
 #if USE_DISPLAY
   beginDisplay();
   if (displayReady && xTaskCreate(runDisplay, "kaew-display", 4096, nullptr, TaskPriority::display, nullptr) != pdPASS) {
@@ -743,6 +745,10 @@ void setup() {
 }
 
 void loop() {
+  if (serviceGatewayOta()) {
+    delay(1);
+    return;
+  }
   readNodeUart();
   updateHydration();
   updateReminder();

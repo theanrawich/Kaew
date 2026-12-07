@@ -3,6 +3,9 @@
 // Initialize the relay in its inactive state and start the safety and cloud tasks.
 void beginActuatorControl();
 
+// Stop the pump and prevent all relay requests from energizing it until reboot.
+void lockActuatorForMaintenance();
+
 // The website's automatic refill switch, as last reported by the cloud (on by default).
 bool automaticRefillEnabled();
 
