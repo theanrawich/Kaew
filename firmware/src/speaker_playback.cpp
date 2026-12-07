@@ -25,6 +25,9 @@
 
 namespace {
 
+extern const uint8_t wifiDisconnectedWav[] asm("_binary_audio_wifi_disconnected_wav_start");
+extern const uint8_t wifiDisconnectedWavEnd[] asm("_binary_audio_wifi_disconnected_wav_end");
+
 constexpr char nextEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/next";
 constexpr char wifiConnectedEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/wifi-connected";
 constexpr char ackEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/ack";
@@ -36,6 +39,18 @@ constexpr int maxWavBytes = 4 * 1024 * 1024;
 constexpr uint32_t downloadTimeoutMs = 45000;
 constexpr uint32_t startupWindowMs = 45000;
 std::atomic<bool> startupPending{false};
+std::atomic<bool> wifiDisconnectedPending{false};
+
+void onSpeakerWifiEvent(arduino_event_id_t event) {
+  // The Wi-Fi event task owns this state. Failed reconnect attempts leave it clear.
+  static bool connected = false;
+  if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    connected = true;
+  } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED && connected) {
+    connected = false;
+    wifiDisconnectedPending.store(true);
+  }
+}
 
 bool beginSpeaker() {
   i2s_config_t config{};
@@ -163,17 +178,24 @@ bool pollSpeaker(String& pendingAck, bool startup = false) {
 }
 
 void runSpeaker(void*) {
+  const bool cloudPlaybackEnabled = startupPending.load();
   String pendingAck;
   uint32_t nextPollAt = 0;
   uint32_t nextStartupAttemptAt = 0;
   const uint32_t startedAt = millis();
   bool startupPlayed = false;
   for (;;) {
+    if (wifiDisconnectedPending.exchange(false)) {
+      const size_t size = reinterpret_cast<uintptr_t>(wifiDisconnectedWavEnd) -
+                          reinterpret_cast<uintptr_t>(wifiDisconnectedWav);
+      const bool played = isSpeakerWav(wifiDisconnectedWav, size) && playWav(wifiDisconnectedWav, size);
+      gatewayLog("Speaker", "%s", played ? "played Wi-Fi disconnected" : "Wi-Fi disconnected playback failed");
+    }
     if (startupPending.load() && millis() - startedAt >= startupWindowMs) {
       startupPending.store(false);
       gatewayLog("Speaker", "Wi-Fi announcement deferred until the cloud is reachable");
     }
-    if (static_cast<int32_t>(millis() - nextPollAt) < 0 || WiFi.status() != WL_CONNECTED ||
+    if (!cloudPlaybackEnabled || static_cast<int32_t>(millis() - nextPollAt) < 0 || WiFi.status() != WL_CONNECTED ||
         std::time(nullptr) < 1700000000) {
       delay(20);
       continue;
@@ -201,9 +223,11 @@ void runSpeaker(void*) {
 bool speakerStartupPending() { return startupPending.load(); }
 
 bool startSpeakerPlayback() {
-  if (!deviceToken[0] || !psramFound() || !beginSpeaker()) return false;
-  startupPending.store(true);
+  if (!beginSpeaker()) return false;
+  startupPending.store(deviceToken[0] && psramFound());
   if (xTaskCreate(runSpeaker, "kaew-speaker", 8192, nullptr, TaskPriority::speaker, nullptr) == pdPASS) {
+    WiFi.onEvent(onSpeakerWifiEvent, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    WiFi.onEvent(onSpeakerWifiEvent, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     return true;
   }
   startupPending.store(false);

@@ -705,6 +705,11 @@ void setup() {
   }
 
 #if __has_include("gateway_wifi.h")
+#if USE_SPEAKER
+  if (!startSpeakerPlayback()) gatewayLog("Speaker", "could not start I2S or playback task");
+#else
+  gatewayLog("Speaker", "off (USE_SPEAKER=0)");
+#endif
   beginSensorPublisher();
   if (hydration.enabled() && sensorDeviceToken[0]) {
     hydrationRequests = xQueueCreate(1, sizeof(HydrationEvent));
@@ -733,11 +738,6 @@ void setup() {
   if (!startMicrophoneCapture()) gatewayLog("Mic", "voice unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
 #else
   gatewayLog("Mic", "off (USE_MIC=0)");
-#endif
-#if USE_SPEAKER
-  if (!startSpeakerPlayback()) gatewayLog("Speaker", "unavailable: check KAEW_DEVICE_TOKEN, PSRAM and I2S");
-#else
-  gatewayLog("Speaker", "off (USE_SPEAKER=0)");
 #endif
 #else
   gatewayLog("Cloud", "upload disabled: configure include/gateway_wifi.h");
