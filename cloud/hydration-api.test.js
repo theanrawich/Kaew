@@ -40,7 +40,7 @@ test('forwards the summary and returns a validated decision for the same round',
     return completion('{"remind_in_minutes":25,"target_water_ml":150}');
   });
   assert.deepEqual(await api(event, {}), {
-    status: 200, body: { eventId: event.eventId, remind_in_minutes: 25, target_water_ml: 150 },
+    status: 200, body: { eventId: event.eventId, remind_in_minutes: 25, target_water_ml: 150, fallback_minutes: 15 },
   });
 });
 
@@ -70,7 +70,7 @@ test('requests an initial serving and reminder when the first cup is placed', as
     eventId: 'initial-1', first_placement: true, estimated_drunk_ml: 0,
     water_left_ml: 0, max_water_ml: 190,
   }, {}), {
-    status: 200, body: { eventId: 'initial-1', remind_in_minutes: 20, target_water_ml: 150 },
+    status: 200, body: { eventId: 'initial-1', remind_in_minutes: 20, target_water_ml: 150, fallback_minutes: 15 },
   });
 });
 
@@ -89,7 +89,7 @@ test('asks Typhoon for the next reminder when the cup returns without a drink', 
     max_water_ml: 190, minutes_since_previous_drink: 35,
   };
   assert.deepEqual(await api(noDrink, {}), {
-    status: 200, body: { eventId: 'idle-1', remind_in_minutes: 15, target_water_ml: 150 },
+    status: 200, body: { eventId: 'idle-1', remind_in_minutes: 15, target_water_ml: 150, fallback_minutes: 15 },
   });
   const rejecting = fixture(() => assert.fail('provider should not be called'));
   for (const bad of [
@@ -230,12 +230,12 @@ test('keeps the reminder inside the range saved on the website and tells the Gat
 
   const wide = { reminder_min_minutes: 5, reminder_max_minutes: 180 };
   assert.deepEqual((await api('{"remind_in_minutes":150,"target_water_ml":150}', wide)).body,
-    { eventId: event.eventId, remind_in_minutes: 150, target_water_ml: 150, fallback_minutes: 20 });
+    { eventId: event.eventId, remind_in_minutes: 150, target_water_ml: 150, fallback_minutes: 15 });
 
   const late = { reminder_min_minutes: 45, reminder_max_minutes: 60 };
   const early = await api('{"remind_in_minutes":20,"target_water_ml":150}', late);
   assert.equal(early.body.remind_in_minutes, 45);
-  assert.equal(early.body.fallback_minutes, 45);
+  assert.equal(early.body.fallback_minutes, 15);
   assert.equal((await api('{"remind_in_minutes":200,"target_water_ml":150}', late)).body.remind_in_minutes, 60);
 
   // A failed decision still tells the Gateway the reminder to use offline.
@@ -243,12 +243,12 @@ test('keeps the reminder inside the range saved on the website and tells the Gat
   const down = await fixture(async () => new Response(null, { status: 429 }), {
     dailyProgress: async () => ({ total_today_ml: 0, goal_today_ml: null, ...one }),
   })(event, {});
-  assert.deepEqual([down.status, down.body.fallback_minutes], [502, 1]);
+  assert.deepEqual([down.status, down.body.fallback_minutes], [502, 15]);
 
-  // Without a readable range the defaults apply and the Gateway keeps its own fallback.
+  // The fallback also stays fixed when there is no readable range.
   for (const broken of [undefined, { reminder_min_minutes: 90, reminder_max_minutes: 15 }]) {
     const { body } = await api('{"remind_in_minutes":100,"target_water_ml":150}', broken, [15, 90]);
     assert.equal(body.remind_in_minutes, 90);
-    assert.equal(body.fallback_minutes, undefined);
+    assert.equal(body.fallback_minutes, 15);
   }
 });

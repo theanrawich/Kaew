@@ -75,8 +75,8 @@ export function createHydrationApi({
     const record = (status, outcome) => recordDecision?.({
       eventId, timestamp, ...input, status, duration_ms: Math.round(performance.now() - startedAt), ...outcome,
     });
-    // The Gateway keeps this as its offline reminder, so even a failed decision carries it.
-    let fallback = {};
+    // Older Gateway firmware reads this even when the decision fails.
+    const fallback = { fallback_minutes: 15 };
     const fail = (status, error, outcome = {}) => {
       record(status, { error, ...outcome });
       return send(res, status, { error, ...fallback });
@@ -88,7 +88,6 @@ export function createHydrationApi({
       dailyProgress?.(first_placement || no_drink ? undefined : { eventId, estimated_drunk_ml, timestamp }),
     ]);
     const savedRange = savedReminderRange(progress);
-    if (savedRange) fallback = { fallback_minutes: clamp(20, savedRange.min, savedRange.max) };
     if (!token) return fail(503, 'Typhoon is not configured');
     if (requiresProfile && !profile) return fail(503, 'Gateway profile is unavailable');
     const guidance = progress ? {
@@ -134,7 +133,6 @@ export function createHydrationApi({
       record(200, { ...decision, auto_refill: autoRefillEnabled() });
       return send(res, 200, {
         eventId, ...decision,
-        // Only a range read from storage updates the Gateway's offline fallback.
         ...fallback,
         ...(profile && { profile_used: true }),
       });

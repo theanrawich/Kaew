@@ -23,9 +23,8 @@ void stable(HydrationCycle& cycle, float grams, uint32_t start) {
 }
 
 // The AI decision, then the reminder reaching its refill time at once.
-uint8_t decide(HydrationCycle& cycle, uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now,
-               unsigned fallback = 0) {
-  const uint8_t result = cycle.resolve(id, minutes, targetMl, now, fallback);
+uint8_t decide(HydrationCycle& cycle, uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now) {
+  const uint8_t result = cycle.resolve(id, minutes, targetMl, now);
   if (result) cycle.startScheduledRefill(now);
   return result;
 }
@@ -88,7 +87,8 @@ int main() {
   lift(cycle, 9000);
   stable(cycle, 300, 10000);
   event = cycle.event();
-  assert(cycle.tick(11000, false) == 20);
+  assert(cycle.tick(11000, false) == 15);
+  assert(!cycle.scheduledRefill());  // Already above the fallback target.
   assert(!cycle.pumpOn());
   assert(decide(cycle, event.id, 25, 220, 11001) == 0);
   feed(cycle, 0, 11500);
@@ -187,37 +187,29 @@ int main() {
   voiceExtendsPulse.tick(1500, true);
   assert(voiceExtendsPulse.pumpOn());
 
-  // The website's reminder range (1-180 min) and the offline fallback derived from it.
+  // Valid provider decisions do not change the next round's fallback.
   HydrationCycle ranged(settings);
   stable(ranged, 400, 0);
   assert(decide(ranged, ranged.event().id, 0, 0, 1000) == 0);
   assert(decide(ranged, ranged.event().id, 181, 0, 1000) == 0);
-  assert(decide(ranged, ranged.event().id, 180, 0, 1000, 45) == 180);
+  assert(decide(ranged, ranged.event().id, 180, 0, 1000) == 180);
   lift(ranged, 2000);
   stable(ranged, 400, 3000);
   assert(ranged.pending());
-  assert(ranged.tick(4000, false) == 45);  // Remembers the last fallback the cloud sent.
+  assert(ranged.tick(4000, false) == 15);
   lift(ranged, 5000);
   stable(ranged, 400, 6000);
-  assert(decide(ranged, ranged.event().id, 5, 0, 7000, 0) == 5);  // 0 keeps the stored fallback.
+  assert(decide(ranged, ranged.event().id, 5, 0, 7000) == 5);
   lift(ranged, 8000);
   stable(ranged, 400, 9000);
-  assert(ranged.tick(10000, false) == 45);
-
-  // A failed decision still delivers the fallback; an out-of-range one is ignored.
-  HydrationCycle learned(settings);
-  learned.setFallbackMinutes(0);
-  learned.setFallbackMinutes(181);
-  learned.setFallbackMinutes(1);
-  stable(learned, 400, 0);
-  assert(learned.tick(1000, false) == 1);
+  assert(ranged.tick(10000, false) == 15);
 
   HydrationCycle offline(settings);
   stable(offline, 200, 0);
-  assert(offline.tick(1000, false) == 20);
+  assert(offline.tick(1000, false) == 15);
   assert(offline.scheduledRefill() && !offline.pumpOn());
   assert(offline.startScheduledRefill(1000));
-  assert(offline.takeRefillReport().targetMl == settings.maxWaterMl);
+  assert(offline.takeRefillReport().targetMl == 50);
   feed(offline, 0, 1500);
   assert(!offline.pumpOn());
 

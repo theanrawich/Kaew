@@ -40,9 +40,6 @@
 #endif
 
 // Reminder settings come from platformio.ini.
-#ifndef COUNTDOWN_SEC
-#define COUNTDOWN_SEC 1200  // 20 minutes
-#endif
 #ifndef DISPLAY_ROTATE_SEC
 #define DISPLAY_ROTATE_SEC 10  // seconds each of countdown / clock stays on screen
 #endif
@@ -116,7 +113,7 @@ SensorQueue outbox(queuePartition);
 SemaphoreHandle_t queueMutex = nullptr;
 SensorUartReader nodeInput;
 SensorUartDedup receivedReadings;
-DrinkReminder reminder(COUNTDOWN_SEC * 1000UL, CUP_WEIGHT_G, CUP_TOLERANCE_G);
+DrinkReminder reminder(HydrationCycle::fallbackReminderMinutes * 60000UL, CUP_WEIGHT_G, CUP_TOLERANCE_G);
 constexpr HydrationSettings hydrationSettings{
     CUP_WEIGHT_G, HYDRATION_MAX_WATER_ML, CUP_TOLERANCE_G,
     HYDRATION_STABLE_CHANGE_G, HYDRATION_MIN_DRINK_G, HYDRATION_MAX_SAMPLE_AGE_MS,
@@ -213,8 +210,7 @@ void fetchHydrationDecisions(void*) {
     if (xQueueReceive(hydrationRequests, &event, portMAX_DELAY) != pdPASS) continue;
     if (!cloudUploadReady() || millis() - event.startedAt >= HydrationCycle::responseWindowMs) continue;
     HydrationReply reply{};
-    // A failed decision can still carry the reminder to use offline for the user's range.
-    if (requestHydrationDecision(event, hydrationSettings.maxWaterMl, reply) || reply.fallbackMinutes) {
+    if (requestHydrationDecision(event, hydrationSettings.maxWaterMl, reply)) {
       xQueueOverwrite(hydrationReplies, &reply);
     }
   }
@@ -253,18 +249,7 @@ void updateHydration() {
   online = hydrationRequests && cloudUploadReady();
   HydrationReply reply;
   if (hydrationReplies && xQueueReceive(hydrationReplies, &reply, 0) == pdPASS) {
-    if (reply.fallbackMinutes) {
-      // A new cup starts at the user's range instead of the built-in 20 minutes; a pending
-      // event still waiting for the AI shows it at once.
-      hydration.setFallbackMinutes(reply.fallbackMinutes);
-      reminder.setDefaultMinutes(reply.fallbackMinutes);
-      if (hydration.pending() && reply.id == hydration.event().id &&
-          now - hydration.event().startedAt < HydrationCycle::responseWindowMs) {
-        reminder.setCycleMinutes(reply.fallbackMinutes);
-      }
-    }
-    const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now,
-                                              reply.fallbackMinutes);
+    const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now);
     if (minutes) {
       reminder.setCycleMinutes(minutes);
       gatewayLog("Hydration", "Typhoon: %u min, target %u mL",
@@ -609,7 +594,9 @@ void updateReminder() {
   lastState = state;
   switch (state) {
     case ReminderState::Idle: gatewayLog("Reminder", "cup lifted: idle"); break;
-    case ReminderState::Counting: gatewayLog("Reminder", "cup placed: counting %d s", COUNTDOWN_SEC); break;
+    case ReminderState::Counting:
+      gatewayLog("Reminder", "cup placed: counting %lu s", static_cast<unsigned long>(reminder.countdownMs() / 1000));
+      break;
     case ReminderState::Alarm:
       gatewayLog("Reminder", "time's up");
 #if __has_include("gateway_wifi.h")

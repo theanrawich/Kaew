@@ -11,8 +11,6 @@ struct HydrationReply {
   uint32_t id;
   uint8_t reminderMinutes;
   uint16_t targetWaterMl;
-  uint8_t fallbackMinutes;  // 0 when the cloud could not read the user's range
-  // reminderMinutes == 0 means no decision came back; only the fallback is usable.
 };
 
 inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWaterMl,
@@ -63,20 +61,16 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   String payload;
   serializeJson(body, payload);
   const int status = http.POST(payload);
-  const String response = status > 0 ? http.getString() : String();  // Errors carry the fallback too.
+  const String response = status == 200 ? http.getString() : String();
   http.end();
   if (status != 200) {
     gatewayLog("Hydration", "decision request failed (HTTP %d)", status);
+    return false;
   }
   if (response.length() > 256) return false;
 
   JsonDocument result;
   if (deserializeJson(result, response)) return false;
-  // Even a failed decision tells the Gateway the reminder to use offline for the user's range.
-  const unsigned fallback = result["fallback_minutes"].is<unsigned>() ? result["fallback_minutes"].as<unsigned>() : 0;
-  reply = {event.id, 0, 0,
-           static_cast<uint8_t>(HydrationCycle::validReminderMinutes(fallback) ? fallback : 0)};
-  if (status != 200) return false;
   const char* returnedId = result["eventId"];
   if (!returnedId || std::strcmp(returnedId, eventId) != 0 ||
       !result["profile_used"].is<bool>() || !result["profile_used"].as<bool>() ||
@@ -87,8 +81,7 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   const unsigned targetMl = result["target_water_ml"];
   if (!HydrationCycle::validReminderMinutes(minutes) || targetMl > maxWaterMl) return false;
 
-  reply.reminderMinutes = static_cast<uint8_t>(minutes);
-  reply.targetWaterMl = static_cast<uint16_t>(targetMl);
+  reply = {event.id, static_cast<uint8_t>(minutes), static_cast<uint16_t>(targetMl)};
   return true;
 }
 #endif

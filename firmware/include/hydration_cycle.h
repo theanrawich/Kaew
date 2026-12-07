@@ -43,6 +43,8 @@ struct HydrationRefillReport {
 class HydrationCycle {
 public:
   static constexpr uint32_t responseWindowMs = 20000;
+  static constexpr uint8_t fallbackReminderMinutes = 15;
+  static constexpr uint16_t fallbackRefillTargetMl = 50;
   // The node reports the tank level about every 500 ms; older data counts as dry.
   static constexpr uint32_t maxTankLevelAgeMs = 3000;
   // A pulse should deliver at least this share of the calibrated flow. The first weak pulse
@@ -167,18 +169,11 @@ public:
   bool tankReportsDry(uint32_t now) const { return freshTankLevel(now) && !tankWet; }
   bool tankReportsWet(uint32_t now) const { return freshTankLevel(now) && tankWet; }
 
-  // fallback is the offline reminder the cloud derived from the user's range; 0 keeps the current one.
-  uint8_t resolve(uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now, unsigned fallback = 0) {
+  uint8_t resolve(uint32_t id, unsigned minutes, unsigned targetMl, uint32_t now) {
     expireSample(now);
     if (!pending() || id != activeEvent.id || now - activeEvent.startedAt >= responseWindowMs ||
         !validReminderMinutes(minutes) || targetMl > settings.maxWaterMl) return 0;
-    if (validReminderMinutes(fallback)) fallbackMinutes = static_cast<uint8_t>(fallback);
     return apply(minutes, targetMl, now);
-  }
-
-  // The cloud's offline reminder for the user's range, even when no AI decision came with it.
-  void setFallbackMinutes(unsigned minutes) {
-    if (validReminderMinutes(minutes)) fallbackMinutes = static_cast<uint8_t>(minutes);
   }
 
   uint8_t tick(uint32_t now, bool canUseProvider) {
@@ -186,10 +181,9 @@ public:
     if (refilling() && tankEmpty(now)) stopForEmptyTank(now);
     updateRefill(now);
     if (!pending()) return 0;
-    if (now - activeEvent.startedAt >= responseWindowMs) {
-      return apply(15, std::min<uint16_t>(50, settings.maxWaterMl), now);
+    if (!canUseProvider || now - activeEvent.startedAt >= responseWindowMs) {
+      return apply(fallbackReminderMinutes, std::min(fallbackRefillTargetMl, settings.maxWaterMl), now);
     }
-    if (!canUseProvider) return apply(fallbackMinutes, settings.maxWaterMl, now);
     return 0;
   }
 
@@ -375,7 +369,6 @@ private:
   uint32_t phaseStartedAt = 0;
   uint32_t pulseDurationMs = 0;
   uint16_t pumpTargetMl = 0;
-  uint8_t fallbackMinutes = 20;
   float weightG = 0;
   float pulseStartWeightG = 0;
   float baselineG = 0;
