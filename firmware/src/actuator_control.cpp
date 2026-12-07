@@ -65,15 +65,17 @@ int64_t unixTimeMs() {
 }
 
 void applyManualLease(int64_t expiresAtMs) {
+  // gettimeofday can take a system lock. Sample the clocks before taking relayMux.
+  const uint32_t sampledAtMs = millis();
+  const int64_t remainingMs = expiresAtMs == 0 ? 0 : expiresAtMs - unixTimeMs();
   portENTER_CRITICAL(&relayMux);
-  const int64_t remainingMs = expiresAtMs - unixTimeMs();
   if (expiresAtMs == 0) {
     manualRelayRequested = false;
     manualLeaseExpiresAtMs = 0;
     if (!hydrationRelayRequested) relayWatchdogTripped = false;
     updateRelayOutputLocked();
   } else if (!maintenanceLocked && !voiceRefillReserved && expiresAtMs > manualLeaseExpiresAtMs &&
-             remainingMs > 0 && remainingMs <= maxManualLeaseMs) {
+             remainingMs > static_cast<uint32_t>(millis() - sampledAtMs) && remainingMs <= maxManualLeaseMs) {
     if (!manualPourPermittedLocked()) {
       manualRelayRequested = false;
       manualPourBlocked = true;
@@ -84,7 +86,7 @@ void applyManualLease(int64_t expiresAtMs) {
     }
     manualRelayRequested = true;
     manualLeaseExpiresAtMs = expiresAtMs;
-    manualLeaseStartedAtMs = millis();
+    manualLeaseStartedAtMs = sampledAtMs;
     manualLeaseDurationMs = static_cast<uint32_t>(remainingMs);
     updateRelayOutputLocked();
   }
@@ -112,8 +114,7 @@ void relaySafetyTask(void*) {
       digitalWrite(MOTOR_RELAY_PIN, relayOffLevel);
       stoppedByWatchdog = true;
     } else if (manualRelayRequested &&
-               (static_cast<uint32_t>(millis() - manualLeaseStartedAtMs) >= manualLeaseDurationMs ||
-                unixTimeMs() >= manualLeaseExpiresAtMs)) {
+               static_cast<uint32_t>(millis() - manualLeaseStartedAtMs) >= manualLeaseDurationMs) {
       manualRelayRequested = false;
       updateRelayOutputLocked();
     } else if (manualRelayRequested && !manualPourPermittedLocked()) {
