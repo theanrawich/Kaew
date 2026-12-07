@@ -19,6 +19,13 @@ const typhoonStub = 'data:text/javascript,' + encodeURIComponent(`
     ['แก้ว เติมน้ำเต็มแก้ว', 'FULL_REFILL?'],
     ['แก้ว วันนี้วันอะไร', 'NONE'],
     ['แก้ว', 'NONE'],
+    ['ปิดการเติมน้ำอัตโนมัติ', 'DISABLE_AUTO_REFILL'],
+    ['แก้ว อย่าปิดการเติมน้ำอัตโนมัติ', 'NONE'],
+    ['แก้ว ปิดการเติมน้ำอัตโนมัติได้ไหม', 'NONE'],
+    ['แก้ว ปิดการเติมน้ำอัตโนมัติ', 'DISABLE_AUTO_REFILL?'],
+    ['แก้ว ปิดการเติมน้ำอัตโนมัติ', 'DISABLE_AUTO_REFILL'],
+    ['แก้วปิดระบบเติมน้ำอัตโนมัติ', 'DISABLE_AUTO_REFILL'],
+    ['แก้ว เติมน้ำให้เต็มแก้ว!', 'FULL_REFILL'],
   ];
   const forwarded = [];
   process.on('message', () => process.send(forwarded));
@@ -50,7 +57,7 @@ function gatewayWav() {
   return Buffer.concat([header, pcm]);
 }
 
-test('STT forwards every wake-word transcript to the model and returns its refill decision', { timeout: 10000 }, async (t) => {
+test('STT handles refill and automatic refill commands after the wake word', { timeout: 10000 }, async (t) => {
   const webSessions = stubWebSessionStore();
   const supabase = createServer(async (req, res) => {
     if (await webSessions.respond(req, res)) return;
@@ -115,11 +122,17 @@ test('STT forwards every wake-word transcript to the model and returns its refil
 
   assert.equal(await nextEvent(), 'event: history\ndata: []');
 
+  const deviceAuth = { Authorization: 'Bearer test-gateway-token' };
   const postClip = () => fetch(origin + '/api/stt/typhoon', {
     method: 'POST',
-    headers: { Authorization: 'Bearer test-gateway-token', 'Content-Type': 'audio/wav' },
+    headers: { ...deviceAuth, 'Content-Type': 'audio/wav' },
     body: gatewayWav(),
   });
+  const readAutoRefill = async () => {
+    const response = await fetch(origin + '/api/hydration/auto-refill', { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    return (await response.json()).enabled;
+  };
 
   const voiceCases = [
     ['สวัสดี', undefined],
@@ -133,17 +146,33 @@ test('STT forwards every wake-word transcript to the model and returns its refil
     ['แก้ว เติมน้ำเต็มแก้ว', undefined],
     ['แก้ว วันนี้วันอะไร', undefined],
     ['แก้ว', undefined],
+    ['ปิดการเติมน้ำอัตโนมัติ', undefined],
+    ['แก้ว อย่าปิดการเติมน้ำอัตโนมัติ', undefined],
+    ['แก้ว ปิดการเติมน้ำอัตโนมัติได้ไหม', undefined],
+    ['แก้ว ปิดการเติมน้ำอัตโนมัติ', undefined],
+    ['แก้ว ปิดการเติมน้ำอัตโนมัติ', 'disable_auto_refill'],
+    ['แก้วปิดระบบเติมน้ำอัตโนมัติ', 'disable_auto_refill'],
+    ['แก้ว เติมน้ำให้เต็มแก้ว!', 'full_refill'],
   ];
+  let autoRefillEnabled = true;
   for (const [text, command] of voiceCases) {
     const reply = await postClip();
     assert.equal(reply.status, 201);
     const transcript = await reply.json();
     assert.equal(transcript.text, text);
     assert.equal(transcript.command, command, text);
+    if (command === 'disable_auto_refill') autoRefillEnabled = false;
+    assert.equal(await readAutoRefill(), autoRefillEnabled, text);
     assert.deepEqual(JSON.parse((await nextEvent()).slice('data: '.length)), {
       text, timestamp: transcript.timestamp,
     });
   }
+  const gatewayState = await fetch(origin + '/api/actuator/next?since=idle', {
+    headers: deviceAuth,
+    signal: AbortSignal.timeout(2000),
+  });
+  assert.equal(gatewayState.status, 204);
+  assert.equal(gatewayState.headers.get('x-kaew-auto-refill'), '0');
 
   const forwarded = once(server, 'message');
   server.send('forwarded');

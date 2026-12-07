@@ -4,8 +4,16 @@
 // the current reminder; onChange pushes the new value to the Gateway.
 export function createAutoRefill({ readBody, send, onChange = () => {} }) {
   let enabled = true;
+
+  function setEnabled(value) {
+    if (enabled === value) return;
+    enabled = value;
+    onChange(enabled);
+  }
+
   return {
     enabled: () => enabled,
+    setEnabled,
 
     async handle(req, res) {
       if (req.method === 'POST') {
@@ -18,10 +26,7 @@ export function createAutoRefill({ readBody, send, onChange = () => {} }) {
         if (typeof body?.enabled !== 'boolean') {
           return send(res, 400, { error: 'enabled ต้องเป็น true หรือ false' });
         }
-        if (enabled !== body.enabled) {
-          enabled = body.enabled;
-          onChange(enabled);
-        }
+        setEnabled(body.enabled);
       }
       return send(res, 200, { enabled });
     },
