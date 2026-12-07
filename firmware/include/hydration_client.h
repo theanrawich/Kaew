@@ -52,8 +52,8 @@ inline bool requestHydrationDecision(const HydrationEvent& event, uint16_t maxWa
   client.setHandshakeTimeout(6);
   HTTPClient http;
   http.setConnectTimeout(2500);
-  // The hydration cycle enforces the end-to-end deadline independently of this read timeout.
-  http.setTimeout(HydrationCycle::responseWindowMs - 1500);
+  // Allow the cloud's timeout response to arrive. The loop enforces its own decision deadline.
+  http.setTimeout(HydrationCycle::responseWindowMs + 1500);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if (!ensureCloudDns() ||
       !http.begin(client, "https://kaew-cloud.onrender.com/api/hydration/decision")) return false;

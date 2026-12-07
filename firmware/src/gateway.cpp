@@ -258,7 +258,10 @@ void updateHydration() {
       // event still waiting for the AI shows it at once.
       hydration.setFallbackMinutes(reply.fallbackMinutes);
       reminder.setDefaultMinutes(reply.fallbackMinutes);
-      if (hydration.pending()) reminder.setCycleMinutes(reply.fallbackMinutes);
+      if (hydration.pending() && reply.id == hydration.event().id &&
+          now - hydration.event().startedAt < HydrationCycle::responseWindowMs) {
+        reminder.setCycleMinutes(reply.fallbackMinutes);
+      }
     }
     const uint8_t minutes = hydration.resolve(reply.id, reply.reminderMinutes, reply.targetWaterMl, now,
                                               reply.fallbackMinutes);

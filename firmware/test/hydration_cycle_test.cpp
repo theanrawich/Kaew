@@ -99,17 +99,21 @@ int main() {
   assert(decide(cycle, cycle.event().id, 25, 0, 13600) == 25);
 
   lift(cycle, 14000);
-  stable(cycle, 260, 15000);
+  stable(cycle, 230, 15000);
   event = cycle.event();
-  const uint32_t responseDeadline = event.startedAt + 30000;
+  const uint32_t responseDeadline = event.startedAt + 20000;
   for (uint32_t t = 16500; t < responseDeadline; t += 500) {
-    feed(cycle, 260, t);
+    feed(cycle, 230, t);
     assert(cycle.tick(t, true) == 0);
   }
-  feed(cycle, 260, responseDeadline);
+  feed(cycle, 230, responseDeadline - 1);
+  assert(cycle.tick(responseDeadline - 1, true) == 0);
+  feed(cycle, 230, responseDeadline);
   assert(decide(cycle, event.id, 25, 150, responseDeadline) == 0);
-  assert(cycle.tick(responseDeadline, true) == 20);
+  assert(cycle.tick(responseDeadline, true) == 15);
   assert(cycle.scheduledRefill() && !cycle.pumpOn());
+  assert(cycle.startScheduledRefill(responseDeadline));
+  assert(cycle.takeRefillReport().targetMl == 50);
   assert(cycle.tick(responseDeadline + 1201, true) == 0);
   assert(!cycle.pumpOn());  // Scale data went stale.
 

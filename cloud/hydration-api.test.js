@@ -110,6 +110,13 @@ test('provider timeouts and failures return errors so the Gateway can fall back'
   assert.equal((await fixture(async () => new Response(null, { status: 429 }))(event, {})).status, 502);
 });
 
+test('gives the Typhoon refill request at most 20 seconds', async (t) => {
+  const deadline = t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException('timeout', 'TimeoutError')));
+  const api = fixture(async (_url, { signal }) => signal.throwIfAborted());
+  assert.equal((await api(event, {})).status, 504);
+  assert.deepEqual(deadline.mock.calls.map(({ arguments: args }) => args), [[20_000]]);
+});
+
 test('records validated decision inputs and results without exposing upstream content', async () => {
   const entries = [];
   const recordDecision = (entry) => entries.push(JSON.parse(JSON.stringify(entry)));
