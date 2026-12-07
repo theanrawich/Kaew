@@ -22,6 +22,8 @@ Apply the [Gateway profile read migration](migrations/20261206094308_gateway_pro
 
 Apply the [daily hydration migration](migrations/20261206110658_kaew_hydration_daily.sql) before deploying the dashboard goal. Update the Gateway firmware so drink IDs remain unique after a reboot. Sign in as the account configured in `KAEW_GATEWAY_PROFILE_USER_ID` and set the goal in milliliters on Dashboard. The goal carries over each day. The total includes drink events saved after deployment, grouped by the server's receipt time in Asia/Bangkok. The Gateway reports drinks while it is connected and eligible to request a refill decision. If an event cannot reach Render or be written to Supabase, it may be absent from the total.
 
+Apply the [water level range migration](migrations/20261207090000_kaew_refill_range.sql) before deploying the cloud change. The paired account can then set the lowest and highest water level, in milliliters, that the AI may choose for the cup. The cup capacity configured on the Gateway still applies, and the firmware's fallback refill does not use this range.
+
 Copy [the firmware example](../firmware/include/gateway_wifi.example.h) to `firmware/include/gateway_wifi.h` and set the Wi-Fi details and the same `KAEW_DEVICE_TOKEN` as on Render. Store the Supabase secret only on Render. Never reuse a device token from Git history.
 
 After applying the migration, coordinate the Render deployment and Gateway flash so the firmware and server use the same device token. Old firmware does not send the token with sensor uploads. The Gateway keeps retrying unacknowledged batches within the capacity of its Flash queue.
