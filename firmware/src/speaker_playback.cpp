@@ -27,6 +27,8 @@ namespace {
 
 extern const uint8_t wifiDisconnectedWav[] asm("_binary_audio_wifi_disconnected_wav_start");
 extern const uint8_t wifiDisconnectedWavEnd[] asm("_binary_audio_wifi_disconnected_wav_end");
+extern const uint8_t voiceRefillStartedWav[] asm("_binary_audio_voice_refill_started_wav_start");
+extern const uint8_t voiceRefillStartedWavEnd[] asm("_binary_audio_voice_refill_started_wav_end");
 
 constexpr char nextEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/next";
 constexpr char wifiConnectedEndpoint[] = "https://kaew-cloud.onrender.com/api/tts/wifi-connected";
@@ -40,6 +42,7 @@ constexpr uint32_t downloadTimeoutMs = 45000;
 constexpr uint32_t startupWindowMs = 45000;
 std::atomic<bool> startupPending{false};
 std::atomic<bool> wifiDisconnectedPending{false};
+std::atomic<bool> voiceRefillStartedPending{false};
 
 void onSpeakerWifiEvent(arduino_event_id_t event) {
   // The Wi-Fi event task owns this state. Failed reconnect attempts leave it clear.
@@ -109,6 +112,11 @@ bool playWav(const uint8_t* wav, size_t size) {
         written != sizeof(stereo)) return false;
   }
   return true;
+}
+
+bool playEmbeddedWav(const uint8_t* start, const uint8_t* end) {
+  const size_t size = reinterpret_cast<uintptr_t>(end) - reinterpret_cast<uintptr_t>(start);
+  return isSpeakerWav(start, size) && playWav(start, size);
 }
 
 bool pollSpeaker(String& pendingAck, bool startup = false) {
@@ -186,10 +194,11 @@ void runSpeaker(void*) {
   bool startupPlayed = false;
   for (;;) {
     if (wifiDisconnectedPending.exchange(false)) {
-      const size_t size = reinterpret_cast<uintptr_t>(wifiDisconnectedWavEnd) -
-                          reinterpret_cast<uintptr_t>(wifiDisconnectedWav);
-      const bool played = isSpeakerWav(wifiDisconnectedWav, size) && playWav(wifiDisconnectedWav, size);
+      const bool played = playEmbeddedWav(wifiDisconnectedWav, wifiDisconnectedWavEnd);
       gatewayLog("Speaker", "%s", played ? "played Wi-Fi disconnected" : "Wi-Fi disconnected playback failed");
+    }
+    if (voiceRefillStartedPending.exchange(false) && !playEmbeddedWav(voiceRefillStartedWav, voiceRefillStartedWavEnd)) {
+      gatewayLog("Speaker", "voice refill confirmation playback failed");
     }
     if (startupPending.load() && millis() - startedAt >= startupWindowMs) {
       startupPending.store(false);
@@ -222,6 +231,8 @@ void runSpeaker(void*) {
 
 bool speakerStartupPending() { return startupPending.load(); }
 
+void announceVoiceRefillStarted() { voiceRefillStartedPending.store(true); }
+
 bool startSpeakerPlayback() {
   if (!beginSpeaker()) return false;
   startupPending.store(deviceToken[0] && psramFound());
@@ -240,5 +251,6 @@ bool startSpeakerPlayback() {
 #include "speaker_playback.h"
 
 bool speakerStartupPending() { return false; }
+void announceVoiceRefillStarted() {}
 
 #endif

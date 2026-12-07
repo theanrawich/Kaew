@@ -2,3 +2,4 @@
 
 bool startSpeakerPlayback();
 bool speakerStartupPending();
+void announceVoiceRefillStarted();

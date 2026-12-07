@@ -242,6 +242,7 @@ void updateHydration() {
     voiceRefillActive = hydration.requestFullRefill(now);
     updatePumpOutput();
     if (voiceRefillActive) {
+      announceVoiceRefillStarted();
       gatewayLog("Hydration", "voice command: target %u mL",
                  static_cast<unsigned>(hydrationSettings.maxWaterMl));
     }
