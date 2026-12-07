@@ -1,24 +1,22 @@
 services:
   - type: web
-    name: kaew-cloud
-    runtime: python
+    name: kaew-sensor-dashboard
+    runtime: node
     plan: free
-    autoDeployTrigger: "off"
-    buildCommand: pip install -r cloud/requirements.txt
-    startCommand: python cloud/server.py
-    healthCheckPath: /api/health
+    buildCommand: npm install
+    startCommand: npm start
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.11.11
-      - key: PYTHONDONTWRITEBYTECODE
-        value: "1"
-      - key: KAEW_HOST
-        value: 0.0.0.0
-      - key: KAEW_TRUST_EDGE_HTTPS
-        value: "1"
-      - key: DATABASE_URL
+      - key: TYPHOON_API_KEY
         sync: false
       - key: KAEW_DEVICE_TOKEN
         sync: false
-      - key: KAEW_ADMIN_TOKEN
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: KAEW_TELEGRAM_TOKEN
+        sync: false
+      - key: KAEW_TELEGRAM_CHAT_ID
         sync: false

@@ -1,28 +1,5 @@
-# Build products and local tools
 .pio/
-.pio-core/
-.kaew-*/
-__pycache__/
-*.log
-firmware/test/*.exe
-
-# OS and editors
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
-*.swp
-.vs/
-
-# Private configuration and local databases
-.env
-.env.*
-!.env.example
-!cloud/.env.example
-firmware/include/cloud_config.local.h
-cloud/*.sqlite3*
-
-# Python tooling and local environments
-.pytest_cache/
-.venv/
-venv/
+/node_modules/
+/firmware/include/gateway_wifi.h
+/.claude/
+/skills-lock.json
